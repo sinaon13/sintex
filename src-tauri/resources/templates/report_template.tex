@@ -1,0 +1,291 @@
+﻿% !TEX program = xelatex
+% !TEX encoding = UTF-8 Unicode
+% ============================================================================
+% گزارش پروژه درس شبکه‌های کامپیوتری — دانشگاه صنعتی شریف
+% موتور لازم برای کامپایل: XeLaTeX
+% ============================================================================
+
+\documentclass[12pt,a4paper]{article}
+
+% ------------------------------ صفحه و متن ------------------------------
+\usepackage[
+  top=2.4cm,
+  bottom=2.5cm,
+  right=2.5cm,
+  left=2.5cm,
+  headheight=16pt
+]{geometry}
+\usepackage{setspace}       % باید پیش از xepersian بارگذاری شود
+\usepackage{microtype}
+\usepackage{ragged2e}
+\usepackage{enumitem}
+\usepackage{titlesec}
+
+% ------------------------------ شکل و جدول ------------------------------
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{subcaption}
+
+% ------------------------------ ریاضی و کد -------------------------------
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{etoolbox}
+
+% ------------------------------ ارجاع و سربرگ ----------------------------
+\usepackage{fancyhdr}
+\setlength{\headheight}{16pt}
+\usepackage{lastpage}
+\usepackage{hyperref}
+\usepackage{xurl}
+
+% xepersian باید آخرین بسته زبانی باشد.
+\usepackage[mathdigits=default]{xepersian}
+
+% ------------------------------ قلم‌ها -----------------------------------
+\settextfont[
+  BoldFont={XB Niloofar Bold},
+  ItalicFont={XB Niloofar Italic},
+  BoldItalicFont={XB Niloofar Bold Italic},
+  Scale=1.08
+]{XB Niloofar}
+\setdigitfont[Scale=1.08]{XB Niloofar}
+\defpersianfont\pfont[Scale=1.08]{XB Niloofar}
+
+\IfFontExistsTF{TeX Gyre Termes}{
+  \setlatintextfont{TeX Gyre Termes}
+}{
+  \setlatintextfont{Latin Modern Roman}
+}
+
+\IfFontExistsTF{Consolas}{
+  \newfontfamily\codefont{Consolas}
+}{
+  \newfontfamily\codefont{Latin Modern Mono}
+}
+
+% ------------------------------ اطلاعات گزارش ----------------------------
+\newcommand{\UniversityName}{دانشگاه صنعتی شریف}
+\newcommand{\DepartmentName}{دانشکده مهندسی کامپیوتر}
+\newcommand{\CourseName}{شبکه‌های کامپیوتری}
+\newcommand{\CourseCode}{40443}
+\newcommand{\InstructorName}{دکتر سید امیرمهدی صادق‌زاده}
+\newcommand{\ProjectTitle}{قاصدک در برابر جاسوس: شبیه‌سازی پویا و چالش حریم خصوصی در شبکه}
+\newcommand{\ShortProjectTitle}{قاصدک در برابر جاسوس}
+\newcommand{\ReportAuthor}{سینا اصولی‌نژاد}
+\newcommand{\StudentID}{402170884}
+\newcommand{\AcademicTerm}{نیم‌سال دوم سال تحصیلی 1404--1405}
+\newcommand{\ReportDate}{مرداد 1405}
+\newcommand{\LogoPath}{sharif_logo.png}
+
+% ------------------------------ رنگ‌ها -----------------------------------
+\definecolor{SharifBlue}{HTML}{174A7E}
+\definecolor{SharifDark}{HTML}{17324D}
+\definecolor{CodeBackground}{HTML}{F6F8FA}
+\definecolor{CodeFrame}{HTML}{D0D7DE}
+\definecolor{CodeKeyword}{HTML}{0550AE}
+\definecolor{CodeString}{HTML}{A31515}
+\definecolor{CodeComment}{HTML}{6E7781}
+\definecolor{LinkColor}{HTML}{0969DA}
+
+% ------------------------------ تنظیمات عمومی متن ------------------------
+\setstretch{1.25}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.35em}
+\setlength{\emergencystretch}{2em}
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+
+\setlist[itemize]{
+  topsep=4pt,
+  itemsep=2pt,
+  parsep=0pt,
+  rightmargin=1.5em
+}
+\setlist[enumerate]{
+  topsep=4pt,
+  itemsep=2pt,
+  parsep=0pt,
+  rightmargin=1.8em
+}
+
+\titleformat{\section}
+  {\Large\bfseries\color{SharifDark}}
+  {\thesection}{0.65em}{}
+\titleformat{\subsection}
+  {\large\bfseries\color{SharifDark}}
+  {\thesubsection}{0.55em}{}
+\titleformat{\subsubsection}
+  {\normalsize\bfseries}
+  {\thesubsubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\subsection}{0pt}{14pt}{5pt}
+\titlespacing*{\subsubsection}{0pt}{10pt}{4pt}
+
+% ------------------------------ شکل و جدول -------------------------------
+\graphicspath{{figures/}{images/}}
+\captionsetup{
+  font=small,
+  labelfont=bf,
+  textfont=normalfont,
+  justification=centering,
+  singlelinecheck=true,
+  skip=7pt
+}
+\captionsetup[table]{position=top,skip=6pt}
+\captionsetup[figure]{position=bottom,skip=7pt}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\tabcolsep}{6pt}
+\newcolumntype{Y}{>{\centering\arraybackslash}X}
+\newcolumntype{R}{>{\raggedleft\arraybackslash}X}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+% ------------------------------ نمایش کد ---------------------------------
+\def\lstlistingname{کد}
+\def\lstlistlistingname{فهرست کدها}
+
+\makeatletter
+\renewcommand{\fnum@lstlisting}{\rl{\lstlistingname~\thelstlisting}}
+\makeatother
+
+\DeclareCaptionFormat{rtlcaption}{\par\makebox[\linewidth][c]{{\rl{#1#2#3}}}}
+\captionsetup[lstlisting]{format=rtlcaption}
+
+\BeforeBeginEnvironment{lstlisting}{\par\medskip\begin{latin}}
+\AfterEndEnvironment{lstlisting}{\end{latin}\par\medskip}
+
+\lstdefinestyle{projectcode}{
+  language=Python,
+  basicstyle=\small\latinfont\codefont,
+  keywordstyle=\color{CodeKeyword}\bfseries,
+  commentstyle=\color{CodeComment}\itshape,
+  stringstyle=\color{CodeString},
+  numbers=left,
+  numberstyle=\scriptsize\color{CodeComment}\latinfont\codefont,
+  numbersep=9pt,
+  stepnumber=1,
+  breaklines=true,
+  breakatwhitespace=false,
+  postbreak=\mbox{\textcolor{CodeComment}{$\hookrightarrow$}\space},
+  frame=single,
+  rulecolor=\color{CodeFrame},
+  backgroundcolor=\color{CodeBackground},
+  showstringspaces=false,
+  keepspaces=true,
+  columns=fullflexible,
+  tabsize=4,
+  captionpos=b,
+  xleftmargin=1.8em,
+  framexleftmargin=1.5em,
+  aboveskip=10pt,
+  belowskip=8pt,
+  escapeinside={(*@}{@*)}
+}
+\lstset{style=projectcode}
+
+% ------------------------------ پیوندها ----------------------------------
+\hypersetup{
+  unicode=true,
+  colorlinks=true,
+  linkcolor=SharifBlue,
+  citecolor=SharifBlue,
+  urlcolor=LinkColor,
+  pdfauthor={\ReportAuthor},
+  pdftitle={\ProjectTitle},
+  pdfsubject={\CourseName},
+  bookmarksnumbered=true,
+  bookmarksopen=true
+}
+
+% ------------------------------ سربرگ و پابرگ ----------------------------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\small\CourseName}
+\fancyhead[L]{\small\ReportAuthor}
+\fancyfoot[C]{\small صفحه \thepage\ از \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.6pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{
+  \fancyhf{}
+  \fancyhead[R]{\small\CourseName}
+  \fancyhead[L]{\small\ReportAuthor}
+  \fancyfoot[C]{\small صفحه \thepage\ از \pageref{LastPage}}
+  \renewcommand{\headrulewidth}{0.6pt}
+  \renewcommand{\footrulewidth}{0pt}
+}
+
+\renewcommand{\contentsname}{فهرست مطالب}
+\renewcommand{\listfigurename}{فهرست شکل‌ها}
+\renewcommand{\listtablename}{فهرست جدول‌ها}
+\renewcommand{\refname}{منابع}
+
+% ------------------------------ صفحه عنوان -------------------------------
+\newcommand{\MakeProjectTitle}{
+  \begin{titlepage}
+    \thispagestyle{empty}
+    \centering
+
+    \IfFileExists{\LogoPath}{
+      \includegraphics[width=2.8cm]{\LogoPath}\\[0.6cm]
+    }{
+      \vspace*{0.8cm}
+    }
+
+    {\Large\bfseries \UniversityName}\\[0.25cm]
+    {\large \DepartmentName}\\[1.8cm]
+
+    {\large گزارش نهایی پروژه درس}\\[0.35cm]
+    {\LARGE\bfseries\color{SharifDark} \CourseName}\\[1.1cm]
+
+    \rule{0.9\textwidth}{0.8pt}\\[0.45cm]
+    {\LARGE\bfseries \ProjectTitle}\\[0.45cm]
+    \rule{0.9\textwidth}{0.8pt}\\[1.8cm]
+
+    \begin{tabularx}{0.84\textwidth}{>{\bfseries}r R}
+      دانشجو: & \ReportAuthor \\[0.25cm]
+      شماره دانشجویی: & \StudentID \\[0.25cm]
+      استاد درس: & \InstructorName \\[0.25cm]
+      نیم‌سال تحصیلی: & \AcademicTerm
+    \end{tabularx}
+
+    \vfill
+  \end{titlepage}
+}
+
+% ============================================================================
+\begin{document}
+
+\MakeProjectTitle
+
+\pagenumbering{roman}
+\pagestyle{plain}
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+\pagestyle{fancy}
+
+% ------------------------------ چکیده -------------------------------------
+\begin{abstract}
+\noindent
+چکیده گزارش یا تمرین خود را در اینجا بنویسید.
+\end{abstract}
+
+\noindent\textbf{واژگان کلیدی:}
+واژه اول، واژه دوم
+
+% بخش‌ها را به صورت پویا متناسب با محتوای خود ایجاد کنید.
+\section{بخش اول}
+محتوای بخش اول...
+
+\end{document}

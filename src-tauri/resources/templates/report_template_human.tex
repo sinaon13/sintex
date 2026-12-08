@@ -1,0 +1,267 @@
+% !TEX program = xelatex
+% !TEX encoding = UTF-8 Unicode
+% ============================================================================
+% قالب گزارش و تمرین (استایل رنگی و انسانی مشابه Word) — دانشگاه صنعتی شریف
+% موتور لازم برای کامپایل: XeLaTeX
+% ============================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------ صفحه و حاشیه ------------------------------
+\usepackage[
+  a4paper,
+  top=2.45cm,
+  bottom=2.35cm,
+  right=2.3cm,
+  left=2.3cm,
+  headheight=16pt,
+  headsep=14pt,
+  footskip=22pt
+]{geometry}
+
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,array,tabularx,longtable,multirow}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{listings}
+\usepackage{etoolbox}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,shapes.symbols,arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black,citecolor=black]{hyperref}
+\usepackage{caption}
+
+% ------------------------------ اطلاعات گزارش ----------------------------
+\newcommand{\UniversityName}{دانشگاه صنعتی شریف}
+\newcommand{\DepartmentName}{دانشکده مهندسی کامپیوتر}
+\newcommand{\CourseName}{شبیه‌سازی کامپیوتری}
+\newcommand{\AssignmentType}{پاسخ تمرین درس}
+\newcommand{\ProjectTitle}{تمرین اول: بخش نظری}
+\newcommand{\ShortProjectTitle}{تمرین اول}
+\newcommand{\ReportAuthor}{سینا اصولی‌نژاد}
+\newcommand{\StudentID}{۴۰۲۱۷۰۸۸۴}
+\newcommand{\InstructorName}{دکتر صفایی}
+\newcommand{\AcademicTerm}{نیم‌سال اول سال تحصیلی ۱۴۰۵--۱۴۰۶}
+\newcommand{\LogoPath}{sharif_logo.png}
+
+% ------------------------------ پالت رنگ ---------------------------------
+\definecolor{ThemeNavy}{HTML}{1B365D}
+\definecolor{ThemeBlue}{HTML}{2B547E}
+\definecolor{ThemeSoftBg}{HTML}{F4F6F9}
+\definecolor{ThemeBorder}{HTML}{7A8B9E}
+\definecolor{ThemeLightRule}{HTML}{CBD5E1}
+\definecolor{ThemeTableHead}{HTML}{DCE6F2}
+\definecolor{ThemeRowAlt}{HTML}{F5F8FC}
+\definecolor{ThemeTotalRow}{HTML}{E6EEF8}
+\definecolor{StatusGreen}{HTML}{15803D}
+\definecolor{StatusRed}{HTML}{B91C1C}
+
+% ------------------------------ تنظیمات جدول -----------------------------
+\setlength{\aboverulesep}{0pt}
+\setlength{\belowrulesep}{0pt}
+\renewcommand{\arraystretch}{1.18}
+\arrayrulecolor{ThemeBorder}
+
+% ------------------------------ تنظیمات کد -------------------------------
+\definecolor{codebg}{HTML}{F7F7F9}
+\definecolor{codeframe}{HTML}{D5D8DC}
+\definecolor{codekw}{HTML}{0033B3}
+\definecolor{codecm}{HTML}{5C6773}
+\definecolor{codestr}{HTML}{067D17}
+
+\BeforeBeginEnvironment{lstlisting}{\begin{latin}}
+\AfterEndEnvironment{lstlisting}{\end{latin}}
+
+\lstset{
+    language=Python,
+    backgroundcolor=\color{codebg},
+    frame=single,
+    rulecolor=\color{codeframe},
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{codekw},
+    commentstyle=\color{codecm}\itshape,
+    stringstyle=\color{codestr},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    numbersep=8pt,
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4,
+    xleftmargin=12pt,
+    xrightmargin=4pt,
+    aboveskip=4pt,
+    belowskip=2pt
+}
+
+% ------------------------------ بسته xepersian (آخرین بسته) ---------------
+\usepackage{xepersian}
+
+\settextfont[Scale=1.0]{Sahel}
+\setlatintextfont[Scale=0.95]{Times New Roman}
+
+% ------------------------------ تنظیمات پاراگراف و لیست ------------------
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt}
+\setlength{\intextsep}{6pt}
+\linespread{1.28}
+
+\AtBeginDocument{%
+    \setlength{\abovedisplayskip}{5pt}%
+    \setlength{\belowdisplayskip}{5pt}%
+    \setlength{\abovedisplayshortskip}{3pt}%
+    \setlength{\belowdisplayshortskip}{3pt}%
+}
+
+\setlist[itemize]{topsep=3pt,itemsep=3pt,parsep=0pt,rightmargin=1.2em}
+\setlist[enumerate]{topsep=3pt,itemsep=3pt,parsep=0pt,rightmargin=1.4em}
+
+\captionsetup[table]{labelfont={bf,color=ThemeNavy},textfont=normalfont,skip=6pt}
+\captionsetup[figure]{labelfont={bf,color=ThemeNavy},textfont=normalfont,skip=6pt}
+\captionsetup[lstlisting]{labelfont={bf,color=ThemeNavy},textfont=normalfont,skip=6pt}
+
+% ------------------------------ استایل تیترها ----------------------------
+\titleformat{\section}
+  {\Large\bfseries\color{ThemeNavy}}
+  {\thesection}{0.5em}{}
+  [\vspace{3pt}{\color{ThemeLightRule}\titlerule[0.8pt]}]
+\titlespacing*{\section}{0pt}{14pt}{8pt}
+
+\titleformat{\subsection}
+  {\large\bfseries\color{ThemeBlue}}
+  {\thesubsection}{0.4em}{}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+
+% ------------------------------ سربرگ، پابرگ و کادر دور صفحه -------------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\small\textcolor{ThemeNavy}{\CourseName\ -- \ShortProjectTitle}}
+\fancyhead[L]{\small\textcolor{ThemeNavy}{\ReportAuthor}}
+\fancyfoot[C]{\small\textcolor{ThemeNavy!85}{صفحه \thepage\ از \pageref*{LastPage}}}
+\fancyfoot[L]{%
+    \smash{\begin{tikzpicture}[remember picture, overlay]
+        \draw[color=ThemeBorder!65, line width=0.6pt]
+            ($(current page.north west)+(1.2cm,-1.2cm)$)
+            rectangle
+            ($(current page.south east)+(-1.2cm,1.2cm)$);
+    \end{tikzpicture}}%
+}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+% ------------------------------ صفحه عنوان -------------------------------
+\newcommand{\MakeHumanTitlePage}{%
+\begin{titlepage}
+    \thispagestyle{empty}
+    \begin{tikzpicture}[remember picture, overlay]
+        \draw[color=ThemeNavy, line width=1.5pt, rounded corners=2pt]
+            ($(current page.north west)+(1.2cm,-1.2cm)$)
+            rectangle
+            ($(current page.south east)+(-1.2cm,1.2cm)$);
+        \draw[color=ThemeBorder, line width=0.5pt, rounded corners=1pt]
+            ($(current page.north west)+(1.38cm,-1.38cm)$)
+            rectangle
+            ($(current page.south east)+(-1.38cm,1.38cm)$);
+    \end{tikzpicture}
+
+    \centering
+    \vspace*{1.0cm}
+    \IfFileExists{\LogoPath}{%
+        \includegraphics[width=3.5cm]{\LogoPath}\\[0.5cm]
+    }{%
+        \vspace*{0.8cm}
+    }
+    {\Large\bfseries\textcolor{ThemeNavy}{\UniversityName}}\\[0.25cm]
+    {\large\textcolor{ThemeBlue}{\DepartmentName}}\\[1.5cm]
+
+    {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.6pt}%
+    \fcolorbox{ThemeLightRule}{ThemeSoftBg}{%
+        \begin{minipage}{0.82\textwidth}
+            {\color{ThemeNavy}\rule{\textwidth}{2.2pt}}\\[14pt]
+            \centering
+            {\large\textcolor{ThemeBlue}{\AssignmentType}}\\[0.35cm]
+            {\Huge\bfseries\textcolor{ThemeNavy}{\CourseName}}\\[0.45cm]
+            {\color{ThemeBorder}\rule{6.5cm}{0.6pt}}\\[0.4cm]
+            {\LARGE\bfseries\textcolor{black!80}{\ProjectTitle}}\\[14pt]
+            {\color{ThemeNavy}\rule{\textwidth}{2.2pt}}
+        \end{minipage}%
+    }}\\[2.2cm]
+
+    {\setlength{\fboxsep}{16pt}\setlength{\fboxrule}{0.6pt}%
+    \fcolorbox{ThemeLightRule}{white}{%
+        \begin{minipage}{0.64\textwidth}
+            \centering
+            \renewcommand{\arraystretch}{1.65}
+            \begin{tabular}{r@{\hspace{0.8cm}}r}
+                \textbf{\textcolor{ThemeNavy}{دانشجو:}} & \ReportAuthor \\
+                \textbf{\textcolor{ThemeNavy}{شماره دانشجویی:}} & \StudentID \\
+                \textbf{\textcolor{ThemeNavy}{استاد درس:}} & \InstructorName \\
+                \textbf{\textcolor{ThemeNavy}{نیم‌سال تحصیلی:}} & \AcademicTerm
+            \end{tabular}
+        \end{minipage}%
+    }}
+
+    \vfill
+\end{titlepage}
+}
+
+% ============================================================================
+\begin{document}
+
+\MakeHumanTitlePage
+
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+% ---------------------- فهرست مطالب به سبک Microsoft Word ----------------------
+\newcommand{\WordTocEntry}[3]{%
+    \noindent\hspace*{#1}#2\nobreak
+    \leaders\hbox{$\mkern 1.5mu\textcolor{gray!80}{.}\mkern 1.5mu$}\hfill
+    \nobreak\makebox[1.8em][l]{#3}\par
+}
+
+% نمونه استفاده برای گزارش‌های آزمایشگاه و پروژه (در صورت نیاز فعال شود):
+% \vspace*{0.2cm}
+% \noindent
+% {\setlength{\fboxsep}{14pt}\setlength{\fboxrule}{0.8pt}%
+% \fcolorbox{ThemeBorder}{white}{%
+% \begin{minipage}{\dimexpr\textwidth-28pt-1.6pt\relax}
+%     {\Large\textcolor{ThemeBlue}{فهرست مطالب}}\\[6pt]
+%     {\color{ThemeBorder}\rule{\linewidth}{0.8pt}}\\[8pt]
+%     \setlength{\parskip}{5pt}%
+%     \WordTocEntry{0pt}{\textcolor{ThemeNavy}{\ref{sec:s1}\hspace{0.6em}\hyperlink{section.1}{بخش اول}}}{\textcolor{ThemeNavy}{\pageref{sec:s1}}}
+%     \WordTocEntry{1.5em}{\ref{sec:s1_sub1}\hspace{0.6em}\hyperlink{subsection.1.1}{زیربخش اول}}{\pageref{sec:s1_sub1}}
+% \end{minipage}%
+% }}
+% \newpage
+
+\section{سوال ۱}\label{sec:s1}
+
+\subsection{الف)}\label{sec:s1_sub1}
+متن پاسخ در اینجا قرار می‌گیرد.
+
+\begin{table}[H]
+\centering
+\caption{نمونه جدول رنگ‌بندی‌شده}
+\begin{latin}
+\small
+\rowcolors{2}{white}{ThemeRowAlt}
+\begin{tabular}{|c|c|c|c|}
+\toprule[1pt]
+\rowcolor{ThemeTableHead}
+\textcolor{ThemeNavy}{Column 1} & \textcolor{ThemeNavy}{Column 2} & \textcolor{ThemeNavy}{Status} & \textcolor{ThemeNavy}{Value} \\
+\midrule[0.6pt]
+1 & 10 & \textcolor{StatusGreen}{Admit} & 5 \\
+2 & 20 & \textcolor{StatusRed}{Reject}  & 0 \\
+\midrule[0.6pt]
+\rowcolor{ThemeTotalRow}
+\textcolor{ThemeNavy}{Total} & & & 5 \\
+\bottomrule[1pt]
+\end{tabular}
+\end{latin}
+\end{table}
+
+\end{document}
