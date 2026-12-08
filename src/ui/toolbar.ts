@@ -90,6 +90,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
       <div class="tb-format-bar">
         <button type="button" class="tb-btn tb-fmt" data-act="h1" title="Section Heading (سوال / بخش)">${icons.h1}</button>
         <button type="button" class="tb-btn tb-fmt" data-act="h2" title="Subsection Heading">${icons.h2}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="h3" title="Subsubsection Heading">${icons.h3}</button>
         <button type="button" class="tb-btn tb-fmt" data-act="bold" title="Bold (\\textbf)">${icons.bold}</button>
         <button type="button" class="tb-btn tb-fmt" data-act="italic" title="Italic (\\textit)">${icons.italic}</button>
         <button type="button" class="tb-btn tb-fmt" data-act="ul" title="Bullet List (itemize)">${icons.listBullet}</button>
@@ -188,6 +189,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
   onClick("docinfo", cb.onToggleDocInfo);
   onClick("h1", () => cb.onHeading(1));
   onClick("h2", () => cb.onHeading(2));
+  onClick("h3", () => cb.onHeading(3));
   onClick("bold", cb.onBold);
   onClick("italic", cb.onItalic);
   onClick("ul", () => cb.onList(false));

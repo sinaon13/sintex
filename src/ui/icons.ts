@@ -11,6 +11,7 @@ function svg(body: string, attrs = BASE): string {
 export const icons = {
   sidebar: svg('<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/>'),
   chevronDown: svg('<path d="M4.5 6.25 8 9.75l3.5-3.5"/>', SM),
+  chevronUp: svg('<path d="M4.5 9.75 8 6.25l3.5 3.5"/>', SM),
   info: svg(
     '<rect x="3" y="2" width="10" height="12" rx="1.75"/><path d="M5.75 5.75h4.5M5.75 8.5h4.5M5.75 11.25h2.75"/>'
   ),
@@ -19,6 +20,9 @@ export const icons = {
   ),
   h2: svg(
     '<path d="M2 4v8M7 4v8M2 8h5M9.75 6.5a1.75 1.75 0 0 1 3.5 0c0 1.4-1.45 2.15-3.5 5.5h3.75"/>'
+  ),
+  h3: svg(
+    '<path d="M2 4v8M7 4v8M2 8h5M10 5.5h3.25l-1.75 2.25c1.25 0 2 .65 2 1.85 0 1.25-.9 2.15-2.25 2.15-.75 0-1.35-.25-1.75-.7"/>'
   ),
   bold: svg(
     '<path d="M4.5 3.25h4a2.35 2.35 0 0 1 0 4.7H4.5zm0 4.7h4.6a2.4 2.4 0 0 1 0 4.8H4.5z"/>'

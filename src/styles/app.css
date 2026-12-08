@@ -1140,12 +1140,50 @@ body,
 /* ================= Error / Log Drawer ================= */
 .error-bar {
   flex-shrink: 0;
-  height: 185px;
-  min-height: 140px;
+  height: 200px;
+  min-height: 110px;
+  max-height: 80vh;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-strong);
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.error-bar-resize-handle {
+  height: 7px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface-subtle);
+  transition: background 0.12s;
+}
+
+.error-bar-resize-handle:hover,
+.error-bar-resize-handle.is-dragging {
+  background: var(--accent-bg);
+}
+
+.error-bar-grip {
+  width: 34px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background 0.12s, width 0.12s;
+}
+
+.error-bar-resize-handle:hover .error-bar-grip,
+.error-bar-resize-handle.is-dragging .error-bar-grip {
+  background: var(--accent);
+  width: 48px;
+}
+
+.error-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Sleek theme-aware scrollbars */

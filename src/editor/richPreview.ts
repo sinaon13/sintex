@@ -1,5 +1,5 @@
-import { EditorState, Extension, RangeSetBuilder, StateField } from "@codemirror/state";
-import { Decoration, DecorationSet, Direction, EditorView, WidgetType } from "@codemirror/view";
+import { EditorSelection, EditorState, Extension, Prec, RangeSetBuilder, StateField } from "@codemirror/state";
+import { Decoration, DecorationSet, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import katex from "katex";
 import { findBalancedBrace, lineBidiStateField, stripInlineComment } from "./bidi";
 import { extractGraphicsPaths } from "./docInfo";
@@ -783,6 +783,87 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Ric
   };
 }
 
+/**
+ * Word-like Enter key behavior in Rich mode:
+ * - On a heading line (\section*{...}, \subsection*{...}, \Question{...}):
+ *   jumps past closing `}` / `\label{...}` and starts a fresh paragraph line instead
+ *   of breaking the heading command across two lines.
+ * - On a list item (`\item ...`):
+ *   - non-empty item: creates the next `\item ` automatically;
+ *   - empty item: removes the empty `\item ` and exits the list cleanly.
+ */
+export function handleRichEnter(view: EditorView): boolean {
+  const sel = view.state.selection.main;
+  if (!sel.empty) return false;
+
+  const line = view.state.doc.lineAt(sel.head);
+  const text = line.text;
+
+  // 1. Heading line: exit heading cleanly onto a new line
+  const headingMatch = text.match(/^(\s*)\\(?:section|subsection|subsubsection|Question)\*?\{/);
+  if (headingMatch) {
+    const openBrace = headingMatch[0].length - 1;
+    const closeBrace = findBalancedBrace(text, openBrace);
+    if (closeBrace !== -1) {
+      const rel = sel.head - line.from;
+      if (rel >= openBrace + 1 && rel <= closeBrace + 1) {
+        view.dispatch({
+          changes: { from: line.to, to: line.to, insert: "\n" },
+          selection: EditorSelection.cursor(line.to + 1),
+          userEvent: "input",
+        });
+        return true;
+      }
+    }
+  }
+
+  // 2. List item line
+  const itemMatch = text.match(/^(\s*)\\item(?:\[[^\]]*\])?\s*(.*)$/);
+  if (itemMatch) {
+    const indent = itemMatch[1];
+    const body = itemMatch[2].trim();
+
+    if (body.length === 0) {
+      // Empty \item: remove it and jump past \end{itemize|enumerate} if next line closes the list
+      const nextLine =
+        line.number < view.state.doc.lines ? view.state.doc.line(line.number + 1) : null;
+      if (nextLine && /^\s*\\end\{(?:itemize|enumerate)\}\s*$/.test(nextLine.text)) {
+        // Delete the empty \item line (including its newline) and insert a fresh line after \end{...}
+        const delFrom = line.from;
+        const delTo = Math.min(view.state.doc.length, line.to + 1);
+        const endLineEnd = nextLine.to;
+        const removedLen = delTo - delFrom;
+        view.dispatch({
+          changes: [
+            { from: delFrom, to: delTo, insert: "" },
+            { from: endLineEnd, to: endLineEnd, insert: "\n" },
+          ],
+          selection: EditorSelection.cursor(endLineEnd - removedLen + 1),
+          userEvent: "input",
+        });
+      } else {
+        view.dispatch({
+          changes: { from: line.from, to: line.to, insert: "" },
+          selection: EditorSelection.cursor(line.from),
+          userEvent: "input",
+        });
+      }
+      return true;
+    }
+
+    // Non-empty \item: insert a new \item on the next line
+    const insert = `\n${indent}\\item `;
+    view.dispatch({
+      changes: { from: sel.head, to: sel.head, insert },
+      selection: EditorSelection.cursor(sel.head + insert.length),
+      userEvent: "input",
+    });
+    return true;
+  }
+
+  return false;
+}
+
 export function richPreviewExtension(opts: RichPreviewOptions): Extension {
   const field = StateField.define<RichDecoState>({
     create(state) {
@@ -798,5 +879,5 @@ export function richPreviewExtension(opts: RichPreviewOptions): Extension {
       EditorView.bidiIsolatedRanges.from(f, (v) => v.isolates),
     ],
   });
-  return [field];
+  return [field, Prec.high(keymap.of([{ key: "Enter", run: handleRichEnter }]))];
 }
