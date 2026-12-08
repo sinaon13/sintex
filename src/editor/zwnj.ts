@@ -16,6 +16,7 @@ export function insertZwnj(view: EditorView): boolean {
 export const zwnjKeymap: Extension = keymap.of([
   { key: "Shift-Space", run: insertZwnj },
   { key: "Ctrl-Shift-2", run: insertZwnj },
+  { key: "Ctrl-@", run: insertZwnj },
 ]);
 
 function buildZwnjDecorations(view: EditorView): DecorationSet {

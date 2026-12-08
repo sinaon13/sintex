@@ -1,10 +1,11 @@
 use crate::compiler::find_executable;
+use crate::files::normalize_canonical_path;
 use flate2::read::GzDecoder;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 #[cfg(windows)]
@@ -186,10 +187,13 @@ fn resolve_synctex_input_path(raw: &str, base_dir: &Path) -> String {
     } else {
         base_dir.join(p)
     };
-    fs::canonicalize(&full)
-        .unwrap_or(full)
-        .to_string_lossy()
-        .to_string()
+    normalize_canonical_path(&full)
+}
+
+fn select_primary_page_boxes(boxes: Vec<SyncBox>) -> Option<(u32, Vec<SyncBox>)> {
+    let page = boxes.first()?.page;
+    let filtered: Vec<SyncBox> = boxes.into_iter().filter(|b| b.page == page).collect();
+    Some((page, filtered))
 }
 
 // ============================================================================
@@ -202,6 +206,7 @@ struct SynctexRecord {
     page: u32,
     tag: u32,
     line: u32,
+    kind: char,
     x: f64,
     y: f64, // top of box in bp
     w: f64,
@@ -295,7 +300,7 @@ fn parse_synctex_reader<R: BufRead>(reader: R, base_dir: &Path) -> SynctexData {
                 let x_bp = (h_raw + x_offset) * factor;
                 let v_bp = (v_raw + y_offset) * factor;
 
-                let (w_bp, h_bp) = if let Some(d) = dims {
+                let (w_bp, h_bp, total_h_bp) = if let Some(d) = dims {
                     let mut dit = d.split(',');
                     let w = dit
                         .next()
@@ -307,19 +312,25 @@ fn parse_synctex_reader<R: BufRead>(reader: R, base_dir: &Path) -> SynctexData {
                         .and_then(|s| s.parse::<f64>().ok())
                         .map(|v| (v * factor).abs())
                         .unwrap_or(12.0);
-                    (w.max(16.0), h.max(10.0))
+                    let depth = dit
+                        .next()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .map(|v| (v * factor).abs())
+                        .unwrap_or(0.0);
+                    (w.max(16.0), h, (h + depth).max(10.0))
                 } else {
-                    (24.0, 12.0)
+                    (24.0, 12.0, 12.0)
                 };
 
                 records.push(SynctexRecord {
                     page: current_page,
                     tag,
                     line: line_no,
+                    kind,
                     x: x_bp,
                     y: (v_bp - h_bp).max(0.0),
                     w: w_bp,
-                    h: h_bp,
+                    h: total_h_bp,
                 });
             }
         }
@@ -350,63 +361,92 @@ fn load_synctex_file(pdf_path: &Path) -> Result<SynctexData, String> {
     Err("No .synctex.gz file found. Compile the document first with Ctrl+S.".to_string())
 }
 
-fn paths_match(a: &str, b: &str) -> bool {
-    let na = a.replace('\\', "/").to_lowercase();
-    let nb = b.replace('\\', "/").to_lowercase();
-    if na == nb {
-        return true;
-    }
-    Path::new(&na).file_name() == Path::new(&nb).file_name()
+fn norm_path_key(p: &str) -> String {
+    p.replace('\\', "/").to_lowercase()
 }
 
-fn builtin_forward(pdf_path: &Path, tex_file: &str, target_line: u32) -> Result<ForwardSyncResult, String> {
-    let data = load_synctex_file(pdf_path)?;
-    let canon_tex = fs::canonicalize(tex_file)
-        .unwrap_or_else(|_| PathBuf::from(tex_file))
-        .to_string_lossy()
-        .to_string();
+fn is_enclosing_vbox(r: &SynctexRecord) -> bool {
+    r.kind == '[' || (r.kind == 'v' && r.h > 40.0)
+}
 
-    let matching_tags: Vec<u32> = data
+fn builtin_forward_in_data(data: &SynctexData, tex_file: &str, target_line: u32) -> ForwardSyncResult {
+    let canon_tex = normalize_canonical_path(Path::new(tex_file));
+    let target_key = norm_path_key(&canon_tex);
+
+    // 1. Try exact normalized path match first
+    let mut matching_tags: Vec<u32> = data
         .inputs
         .iter()
-        .filter(|(_, p)| paths_match(p, &canon_tex))
+        .filter(|(_, p)| norm_path_key(p) == target_key)
         .map(|(tag, _)| *tag)
         .collect();
 
+    // 2. Fall back to basename match ONLY if no exact path matched
     if matching_tags.is_empty() {
-        return Ok(ForwardSyncResult {
-            found: false,
-            page: 1,
-            boxes: vec![],
-            source: "builtin".to_string(),
-        });
-    }
-
-    // Find closest line in matching tags (exact line first, else nearest within ±5 lines)
-    let mut best_dist = u32::MAX;
-    for r in &data.records {
-        if matching_tags.contains(&r.tag) {
-            let d = r.line.abs_diff(target_line);
-            if d < best_dist {
-                best_dist = d;
-            }
+        let target_base = Path::new(&target_key).file_name();
+        if target_base.is_some() {
+            matching_tags = data
+                .inputs
+                .iter()
+                .filter(|(_, p)| Path::new(&norm_path_key(p)).file_name() == target_base)
+                .map(|(tag, _)| *tag)
+                .collect();
         }
     }
 
-    if best_dist > 15 {
-        return Ok(ForwardSyncResult {
+    if matching_tags.is_empty() {
+        return ForwardSyncResult {
             found: false,
             page: 1,
             boxes: vec![],
             source: "builtin".to_string(),
-        });
+        };
     }
 
-    let matched: Vec<&SynctexRecord> = data
+    // Pick ONE winning line (`best_line`): smallest distance first, then prefer lines
+    // with hbox/leaf records ('(', 'h'), then smaller line number on equidistant ties.
+    let mut best_choice: Option<(u32, bool, u32)> = None;
+    for r in &data.records {
+        if !matching_tags.contains(&r.tag) {
+            continue;
+        }
+        let d = r.line.abs_diff(target_line);
+        if d > 15 {
+            continue;
+        }
+        let not_preferred = !matches!(r.kind, '(' | 'h');
+        let candidate = (d, not_preferred, r.line);
+        if best_choice.map(|b| candidate < b).unwrap_or(true) {
+            best_choice = Some(candidate);
+        }
+    }
+
+    let Some((_, _, best_line)) = best_choice else {
+        return ForwardSyncResult {
+            found: false,
+            page: 1,
+            boxes: vec![],
+            source: "builtin".to_string(),
+        };
+    };
+
+    let line_records: Vec<&SynctexRecord> = data
         .records
         .iter()
-        .filter(|r| matching_tags.contains(&r.tag) && r.line.abs_diff(target_line) == best_dist)
+        .filter(|r| matching_tags.contains(&r.tag) && r.line == best_line)
         .collect();
+
+    let preferred_records: Vec<&SynctexRecord> = line_records
+        .iter()
+        .copied()
+        .filter(|r| matches!(r.kind, '(' | 'h'))
+        .collect();
+
+    let matched = if !preferred_records.is_empty() {
+        preferred_records
+    } else {
+        line_records
+    };
 
     let page = matched.first().map(|r| r.page).unwrap_or(1);
     let page_boxes: Vec<SyncBox> = matched
@@ -422,20 +462,33 @@ fn builtin_forward(pdf_path: &Path, tex_file: &str, target_line: u32) -> Result<
         })
         .collect();
 
-    Ok(ForwardSyncResult {
+    ForwardSyncResult {
         found: !page_boxes.is_empty(),
         page,
         boxes: page_boxes,
         source: "builtin".to_string(),
-    })
+    }
 }
 
-fn builtin_reverse(pdf_path: &Path, page: u32, x: f64, y: f64) -> Result<ReverseSyncResult, String> {
+fn builtin_forward(pdf_path: &Path, tex_file: &str, target_line: u32) -> Result<ForwardSyncResult, String> {
     let data = load_synctex_file(pdf_path)?;
+    Ok(builtin_forward_in_data(&data, tex_file, target_line))
+}
+
+fn pick_best_reverse<'a>(
+    data: &'a SynctexData,
+    page: u32,
+    x: f64,
+    y: f64,
+    exclude_vboxes: bool,
+) -> Option<&'a SynctexRecord> {
     let mut best: Option<(&SynctexRecord, f64)> = None;
 
     for r in &data.records {
         if r.page != page {
+            continue;
+        }
+        if exclude_vboxes && is_enclosing_vbox(r) {
             continue;
         }
         let Some(input_path) = data.inputs.get(&r.tag) else {
@@ -467,29 +520,43 @@ fn builtin_reverse(pdf_path: &Path, page: u32, x: f64, y: f64) -> Result<Reverse
         }
     }
 
-    if let Some((rec, _)) = best {
+    best.map(|(r, _)| r)
+}
+
+fn builtin_reverse_in_data(data: &SynctexData, page: u32, x: f64, y: f64) -> ReverseSyncResult {
+    // Prefer leaf/non-vbox records so clicks in inter-line gaps snap to the nearest
+    // text line instead of an enclosing vbox (`[` or tall `v`). Fall back to all
+    // records only if no leaf records exist on this page.
+    let best = pick_best_reverse(data, page, x, y, true)
+        .or_else(|| pick_best_reverse(data, page, x, y, false));
+
+    if let Some(rec) = best {
         if let Some(file) = data.inputs.get(&rec.tag) {
-            return Ok(ReverseSyncResult {
+            return ReverseSyncResult {
                 found: true,
                 file: file.clone(),
                 line: rec.line,
                 column: 0,
                 source: "builtin".to_string(),
-            });
+            };
         }
     }
 
-    Ok(ReverseSyncResult {
+    ReverseSyncResult {
         found: false,
         file: String::new(),
         line: 1,
         column: 0,
         source: "builtin".to_string(),
-    })
+    }
 }
 
-#[tauri::command]
-pub fn synctex_forward(
+fn builtin_reverse(pdf_path: &Path, page: u32, x: f64, y: f64) -> Result<ReverseSyncResult, String> {
+    let data = load_synctex_file(pdf_path)?;
+    Ok(builtin_reverse_in_data(&data, page, x, y))
+}
+
+fn synctex_forward_sync(
     tex_file: String,
     line: u32,
     column: u32,
@@ -520,12 +587,11 @@ pub fn synctex_forward(
         {
             let text = String::from_utf8_lossy(&out.stdout);
             let boxes = parse_cli_view_output(&text);
-            if !boxes.is_empty() {
-                let page = boxes[0].page;
+            if let Some((page, page_boxes)) = select_primary_page_boxes(boxes) {
                 return Ok(ForwardSyncResult {
                     found: true,
                     page,
-                    boxes,
+                    boxes: page_boxes,
                     source: "cli".to_string(),
                 });
             }
@@ -537,7 +603,20 @@ pub fn synctex_forward(
 }
 
 #[tauri::command]
-pub fn synctex_reverse(
+pub async fn synctex_forward(
+    tex_file: String,
+    line: u32,
+    column: u32,
+    pdf_path: String,
+) -> Result<ForwardSyncResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        synctex_forward_sync(tex_file, line, column, pdf_path)
+    })
+    .await
+    .map_err(|e| format!("Forward SyncTeX task panicked: {}", e))?
+}
+
+fn synctex_reverse_sync(
     pdf_path: String,
     page: u32,
     x: f64,
@@ -577,9 +656,22 @@ pub fn synctex_reverse(
     builtin_reverse(pdf, page, x, y)
 }
 
+#[tauri::command]
+pub async fn synctex_reverse(
+    pdf_path: String,
+    page: u32,
+    x: f64,
+    y: f64,
+) -> Result<ReverseSyncResult, String> {
+    tauri::async_runtime::spawn_blocking(move || synctex_reverse_sync(pdf_path, page, x, y))
+        .await
+        .map_err(|e| format!("Reverse SyncTeX task panicked: {}", e))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::Cursor;
 
     #[test]
@@ -695,7 +787,7 @@ Content:
         assert!(tmp_dir.join("report.synctex.gz").is_file());
 
         // 1. Test CLI forward + reverse (TeX Live path)
-        let fwd_cli = synctex_forward(
+        let fwd_cli = synctex_forward_sync(
             tex_path.to_string_lossy().to_string(),
             target_line,
             0,
@@ -706,7 +798,7 @@ Content:
         assert_eq!(fwd_cli.page, 2, "Expected body text on page 2 after title page");
         let box0 = &fwd_cli.boxes[0];
 
-        let rev_cli = synctex_reverse(
+        let rev_cli = synctex_reverse_sync(
             pdf_path.to_string_lossy().to_string(),
             box0.page,
             box0.x + box0.width * 0.5,
@@ -750,5 +842,106 @@ Content:
         );
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn filters_cli_boxes_across_page_breaks_to_primary_page() {
+        let sample = "\
+SyncTeX result begin
+Output:report.pdf
+Page:2
+h:72.00
+v:720.00
+W:450.00
+H:14.00
+Page:2
+h:72.00
+v:740.00
+W:450.00
+H:14.00
+Page:3
+h:72.00
+v:90.00
+W:450.00
+H:14.00
+SyncTeX result end
+";
+        let all_boxes = parse_cli_view_output(sample);
+        assert_eq!(all_boxes.len(), 3);
+
+        let (page, page_boxes) = select_primary_page_boxes(all_boxes).unwrap();
+        assert_eq!(page, 2);
+        assert_eq!(page_boxes.len(), 2);
+        assert!(page_boxes.iter().all(|b| b.page == 2));
+    }
+
+    #[test]
+    fn builtin_reverse_ignores_enclosing_vbox_in_favor_of_inner_hbox() {
+        // 1 bp = 65781.76 sp
+        // Enclosing `[` vbox on line 999 (\end{document}) spans y=[100, 300] (v=300, H=200, D=0)
+        // Inner `(` hbox line 10 spans y=[150, 162] (v=160, H=10, D=2 -> y=150, h=12)
+        // Inner `(` hbox line 11 spans y=[165, 177] (v=175, H=10, D=2 -> y=165, h=12)
+        let sp = |bp: f64| (bp * 65781.76).round() as i64;
+        let raw = format!(
+            "SyncTeX Version:1\n\
+Input:1:./report.tex\n\
+Output:pdf\n\
+Magnification:1000\n\
+Unit:1\n\
+X Offset:0\n\
+Y Offset:0\n\
+Content:\n\
+{{1\n\
+[1,999:{},{}:{},{},0\n\
+(1,10:{},{}:{},{},{}\n\
+(1,11:{},{}:{},{},{}\n\
+}}1\n",
+            sp(72.0), sp(300.0), sp(450.0), sp(200.0),
+            sp(72.0), sp(160.0), sp(450.0), sp(10.0), sp(2.0),
+            sp(72.0), sp(175.0), sp(450.0), sp(10.0), sp(2.0),
+        );
+
+        let data = parse_synctex_reader(Cursor::new(raw), Path::new("/tmp"));
+        assert_eq!(data.records.len(), 3);
+        assert_eq!(data.records[0].kind, '[');
+        assert_eq!(data.records[1].kind, '(');
+        assert!((data.records[1].h - 12.0).abs() < 0.2, "Expected H+D = 12bp, got {}", data.records[1].h);
+
+        // Click in the 3pt inter-line gap at y = 163.0 (inside `[` vbox, between line 10 and line 11)
+        let rev = builtin_reverse_in_data(&data, 1, 200.0, 163.0);
+        assert!(rev.found);
+        assert_eq!(rev.line, 10, "Should snap to nearest inner hbox line 10, not enclosing vbox line 999");
+    }
+
+    #[test]
+    fn builtin_forward_prefers_exact_path_and_single_best_line() {
+        let sp = |bp: f64| (bp * 65781.76).round() as i64;
+        let raw = format!(
+            "SyncTeX Version:1\n\
+Input:1:/proj/ch1/sec.tex\n\
+Input:2:/proj/ch2/sec.tex\n\
+Output:pdf\n\
+Magnification:1000\n\
+Unit:1\n\
+X Offset:0\n\
+Y Offset:0\n\
+Content:\n\
+{{1\n\
+(1,20:{},{}:{},{},0\n\
+(2,19:{},{}:{},{},0\n\
+(2,21:{},{}:{},{},0\n\
+}}1\n",
+            sp(72.0), sp(100.0), sp(300.0), sp(12.0),
+            sp(72.0), sp(200.0), sp(300.0), sp(12.0),
+            sp(72.0), sp(220.0), sp(300.0), sp(12.0),
+        );
+
+        let data = parse_synctex_reader(Cursor::new(raw), Path::new("/proj"));
+        // Exact match for /proj/ch2/sec.tex at target_line=20 (equidistant to 19 and 21)
+        // must NOT pull in /proj/ch1/sec.tex:20, and must pick ONE winning line (19) -> 1 box
+        let fwd = builtin_forward_in_data(&data, "/proj/ch2/sec.tex", 20);
+        assert!(fwd.found);
+        assert_eq!(fwd.boxes.len(), 1);
+        assert!((fwd.boxes[0].y - 188.0).abs() < 0.5);
     }
 }

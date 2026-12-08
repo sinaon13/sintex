@@ -25,4 +25,23 @@ describe("Document Info preamble extraction", () => {
     const content = readFileSync(tplPath, "utf8");
     expect(extractGraphicsPaths(content)).toEqual(["figures/", "images/"]);
   });
+
+  it("ignores commented-out \\newcommand and \\graphicspath lines and allows whitespace in graphicspath", () => {
+    const doc = [
+      "% \\newcommand{\\CourseName}{درس قدیمی}",
+      "\\newcommand{\\CourseName}{یادگیری ماشین}",
+      "% \\graphicspath{{old/}}",
+      "\\graphicspath{ {figures/}  {assets/img/} }",
+      "\\begin{document}",
+      "متن",
+      "\\end{document}",
+    ].join("\n");
+
+    const fields = extractDocInfo(doc);
+    const course = fields.find((f) => f.key === "CourseName");
+    expect(course?.value).toBe("یادگیری ماشین");
+    expect(doc.slice(course!.valueFrom, course!.valueTo)).toBe("یادگیری ماشین");
+
+    expect(extractGraphicsPaths(doc)).toEqual(["figures/", "assets/img/"]);
+  });
 });

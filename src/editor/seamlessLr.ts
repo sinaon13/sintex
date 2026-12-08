@@ -3,12 +3,13 @@ import {
   EditorState,
   Extension,
   Facet,
+  Prec,
   RangeSetBuilder,
   StateField,
   Transaction,
   TransactionSpec,
 } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView } from "@codemirror/view";
+import { Decoration, DecorationSet, Direction, EditorView, keymap } from "@codemirror/view";
 import { findBalancedBrace, lineBidiStateField } from "./bidi";
 
 export interface LrSpan {
@@ -118,8 +119,8 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
     // Never interfere with undo/redo or programmatic loads
     if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) return tr;
 
-    // 1. Clean up any empty `\lr{}` created by deletion/editing
-    if (tr.isUserEvent("delete") || tr.isUserEvent("input")) {
+    // 1. Clean up any empty `\lr{}` created by deletion (NOT input, so toolbar EN button works)
+    if (tr.isUserEvent("delete")) {
       const head = tr.newSelection.main.head;
       const line = tr.newDoc.lineAt(head);
       const emptyIdx = line.text.indexOf("\\lr{}");
@@ -167,8 +168,23 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
 
     // Case A: Cursor is inside an existing `\lr{...}`
     if (containingSpan) {
+      const isAtStart = relPos === containingSpan.innerFrom && insertFrom === insertTo;
       const isAtEnd = relPos === containingSpan.innerTo && insertFrom === insertTo;
       const innerText = line.text.slice(containingSpan.innerFrom, containingSpan.innerTo);
+
+      // Typing Persian char/punctuation right at the start of a non-empty `\lr{...}` inserts BEFORE `\lr{`
+      if (
+        isAtStart &&
+        innerText.length > 0 &&
+        (PERSIAN_CHAR_RE.test(insertedText) || PERSIAN_PUNCT_RE.test(insertedText))
+      ) {
+        const spanStart = line.from + containingSpan.from;
+        return {
+          changes: { from: spanStart, to: spanStart, insert: insertedText },
+          selection: EditorSelection.cursor(spanStart + insertedText.length),
+          userEvent: "input.type",
+        };
+      }
 
       // Exit `\lr{...}` when typing Persian char, Persian punctuation, or closing `)` (if unmatched inside)
       const shouldExit =
@@ -180,8 +196,21 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
       if (shouldExit) {
         // Move trailing spaces before `}` outside `\lr{...}`
         const trailingSpaces = innerText.match(/ +$/)?.[0] ?? "";
-        const trimFrom = line.from + containingSpan.innerTo - trailingSpaces.length;
+        const spanStart = line.from + containingSpan.from;
         const braceEnd = line.from + containingSpan.to;
+
+        // If inner text is empty or all spaces, replace the whole `\lr{...}` so no empty `\lr{}` remains
+        if (trailingSpaces.length === innerText.length) {
+          return {
+            changes: { from: spanStart, to: braceEnd, insert: trailingSpaces + insertedText },
+            selection: EditorSelection.cursor(
+              spanStart + trailingSpaces.length + insertedText.length
+            ),
+            userEvent: "input.type",
+          };
+        }
+
+        const trimFrom = line.from + containingSpan.innerTo - trailingSpaces.length;
 
         return {
           changes: [
@@ -190,9 +219,7 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
               : []),
             { from: braceEnd, to: braceEnd, insert: trailingSpaces + insertedText },
           ],
-          selection: EditorSelection.cursor(
-            braceEnd - trailingSpaces.length + trailingSpaces.length + insertedText.length
-          ),
+          selection: EditorSelection.cursor(braceEnd + insertedText.length),
           userEvent: "input.type",
         };
       }
@@ -206,7 +233,17 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
         return tr;
       }
 
-      // If cursor is right after `\lr{foo}` (e.g. user clicked right edge), merge or wrap cleanly
+      // If cursor is right after `\lr{foo}`, insert inside its innerTo instead of fragmenting `\lr{foo}\lr{a}`
+      const prevSpan = insertFrom === insertTo ? lrSpans.find((s) => relPos === s.to) : undefined;
+      if (prevSpan) {
+        const innerEnd = line.from + prevSpan.innerTo;
+        return {
+          changes: { from: innerEnd, to: innerEnd, insert: insertedText },
+          selection: EditorSelection.cursor(innerEnd + insertedText.length),
+          userEvent: "input.type",
+        };
+      }
+
       const wrapped = `\\lr{${insertedText}}`;
       return {
         changes: { from: insertFrom, to: insertTo, insert: wrapped },
@@ -219,14 +256,159 @@ export const seamlessLrTransactionFilter = EditorState.transactionFilter.of(
   }
 );
 
+export function handleLrBackspace(view: Pick<EditorView, "state" | "dispatch">): boolean {
+  const sel = view.state.selection.main;
+  if (!sel.empty) return false;
+
+  const line = view.state.doc.lineAt(sel.head);
+  const info = view.state.field(lineBidiStateField, false)?.[line.number - 1];
+  if (info && info.zone === "preamble") return false;
+
+  const relPos = sel.head - line.from;
+  const spans = findLrSpans(line.text);
+
+  for (const span of spans) {
+    const absFrom = line.from + span.from;
+    const absTo = line.from + span.to;
+    const absInnerFrom = line.from + span.innerFrom;
+    const absInnerTo = line.from + span.innerTo;
+
+    // Cursor right after hidden `}`
+    if (relPos === span.to) {
+      if (span.innerTo - span.innerFrom <= 1) {
+        view.dispatch({
+          changes: { from: absFrom, to: absTo, insert: "" },
+          selection: EditorSelection.cursor(absFrom),
+          userEvent: "delete.backward",
+        });
+      } else {
+        view.dispatch({
+          changes: { from: absInnerTo - 1, to: absInnerTo, insert: "" },
+          selection: EditorSelection.cursor(absInnerTo - 1),
+          userEvent: "delete.backward",
+        });
+      }
+      return true;
+    }
+
+    // Cursor right after hidden `\lr{`
+    if (relPos === span.innerFrom) {
+      if (span.innerTo === span.innerFrom) {
+        view.dispatch({
+          changes: { from: absFrom, to: absTo, insert: "" },
+          selection: EditorSelection.cursor(absFrom),
+          userEvent: "delete.backward",
+        });
+        return true;
+      }
+      if (absFrom > line.from) {
+        view.dispatch({
+          changes: { from: absFrom - 1, to: absFrom, insert: "" },
+          selection: EditorSelection.cursor(absInnerFrom - 1),
+          userEvent: "delete.backward",
+        });
+        return true;
+      }
+      // At start of line: join previous line without destroying `\lr{`
+      if (line.from > 0) {
+        view.dispatch({
+          changes: { from: line.from - 1, to: line.from, insert: "" },
+          selection: EditorSelection.cursor(absInnerFrom - 1),
+          userEvent: "delete.backward",
+        });
+      }
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function handleLrDelete(view: Pick<EditorView, "state" | "dispatch">): boolean {
+  const sel = view.state.selection.main;
+  if (!sel.empty) return false;
+
+  const line = view.state.doc.lineAt(sel.head);
+  const info = view.state.field(lineBidiStateField, false)?.[line.number - 1];
+  if (info && info.zone === "preamble") return false;
+
+  const relPos = sel.head - line.from;
+  const spans = findLrSpans(line.text);
+
+  for (const span of spans) {
+    const absFrom = line.from + span.from;
+    const absTo = line.from + span.to;
+    const absInnerFrom = line.from + span.innerFrom;
+    const absInnerTo = line.from + span.innerTo;
+
+    // Cursor right before hidden `\lr{`
+    if (relPos === span.from) {
+      if (span.innerTo - span.innerFrom <= 1) {
+        view.dispatch({
+          changes: { from: absFrom, to: absTo, insert: "" },
+          selection: EditorSelection.cursor(absFrom),
+          userEvent: "delete.forward",
+        });
+      } else {
+        view.dispatch({
+          changes: { from: absInnerFrom, to: absInnerFrom + 1, insert: "" },
+          selection: EditorSelection.cursor(absInnerFrom),
+          userEvent: "delete.forward",
+        });
+      }
+      return true;
+    }
+
+    // Cursor right before hidden `}`
+    if (relPos === span.innerTo) {
+      if (span.innerTo === span.innerFrom) {
+        view.dispatch({
+          changes: { from: absFrom, to: absTo, insert: "" },
+          selection: EditorSelection.cursor(absFrom),
+          userEvent: "delete.forward",
+        });
+        return true;
+      }
+      if (absTo < line.to) {
+        view.dispatch({
+          changes: { from: absTo, to: absTo + 1, insert: "" },
+          selection: EditorSelection.cursor(absInnerTo),
+          userEvent: "delete.forward",
+        });
+        return true;
+      }
+      // At end of line: join next line without destroying `}`
+      if (line.to < view.state.doc.length) {
+        view.dispatch({
+          changes: { from: line.to, to: line.to + 1, insert: "" },
+          selection: EditorSelection.cursor(absInnerTo),
+          userEvent: "delete.forward",
+        });
+      }
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const seamlessLrKeymap = Prec.high(
+  keymap.of([
+    { key: "Backspace", run: handleLrBackspace },
+    { key: "Delete", run: handleLrDelete },
+  ])
+);
+
 interface LrDecoState {
   decorations: DecorationSet;
   atomic: DecorationSet;
+  isolates: DecorationSet;
 }
 
 function buildLrDecorations(state: EditorState): LrDecoState {
   const decoBuilder = new RangeSetBuilder<Decoration>();
   const atomicBuilder = new RangeSetBuilder<Decoration>();
+  const isoBuilder = new RangeSetBuilder<Decoration>();
   const infos = state.field(lineBidiStateField, false);
 
   for (let ln = 1; ln <= state.doc.lines; ln++) {
@@ -246,16 +428,15 @@ function buildLrDecorations(state: EditorState): LrDecoState {
       atomicBuilder.add(prefixFrom, prefixTo, hide);
 
       if (span.innerTo > span.innerFrom) {
-        decoBuilder.add(
-          prefixTo,
-          suffixFrom,
-          Decoration.mark({
-            attributes: {
-              dir: "ltr",
-              class: "cm-lr-inner",
-            },
-          })
-        );
+        const innerMark = Decoration.mark({
+          bidiIsolate: Direction.LTR,
+          attributes: {
+            dir: "ltr",
+            class: "cm-lr-inner",
+          },
+        });
+        decoBuilder.add(prefixTo, suffixFrom, innerMark);
+        isoBuilder.add(prefixTo, suffixFrom, innerMark);
       }
 
       decoBuilder.add(suffixFrom, suffixTo, hide);
@@ -266,6 +447,7 @@ function buildLrDecorations(state: EditorState): LrDecoState {
   return {
     decorations: decoBuilder.finish(),
     atomic: atomicBuilder.finish(),
+    isolates: isoBuilder.finish(),
   };
 }
 
@@ -280,9 +462,10 @@ const seamlessLrStateField = StateField.define<LrDecoState>({
   provide: (f) => [
     EditorView.decorations.from(f, (v) => v.decorations),
     EditorView.atomicRanges.of((view) => view.state.field(f).atomic),
+    EditorView.bidiIsolatedRanges.from(f, (v) => v.isolates),
   ],
 });
 
 export function seamlessLrExtension(): Extension {
-  return [seamlessLrStateField, seamlessLrTransactionFilter];
+  return [seamlessLrStateField, seamlessLrKeymap, seamlessLrTransactionFilter];
 }

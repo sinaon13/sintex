@@ -1,4 +1,5 @@
 import type { EditorMode } from "../editor/createEditor";
+import { icons } from "./icons";
 
 export type CompileStatusState =
   | { kind: "idle" }
@@ -48,15 +49,14 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
   bar.innerHTML = `
     <div class="tb-group tb-left">
       <button type="button" class="tb-btn tb-icon-btn" data-act="drawer" title="Project files drawer (Ctrl+B)">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        ${icons.sidebar}
         <span class="tb-badge" data-role="drawer-badge" hidden></span>
       </button>
 
       <div class="tb-dropdown" data-dropdown="file">
         <button type="button" class="tb-btn tb-menu-trigger" data-trigger="file">
-          <span class="brand-dot"></span>
           <span>File</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+          ${icons.chevronDown}
         </button>
         <div class="tb-menu" data-menu="file" hidden>
           <button type="button" data-act="open">Open .tex file… <kbd>Ctrl+O</kbd></button>
@@ -72,7 +72,8 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
       </div>
 
       <button type="button" class="tb-btn tb-docinfo-btn" data-act="docinfo" title="Edit title-page info (Course, Title, Author, ID)">
-        Info
+        ${icons.info}
+        <span>Info</span>
       </button>
 
       <span class="tb-filename" data-role="filename" title="Active document">Untitled.tex</span>
@@ -87,19 +88,19 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
       <span class="tb-sep"></span>
 
       <div class="tb-format-bar">
-        <button type="button" class="tb-btn tb-fmt" data-act="h1" title="Section Heading (سوال / بخش)">H1</button>
-        <button type="button" class="tb-btn tb-fmt" data-act="h2" title="Subsection Heading">H2</button>
-        <button type="button" class="tb-btn tb-fmt" data-act="bold" title="Bold (\\textbf)"><b>B</b></button>
-        <button type="button" class="tb-btn tb-fmt" data-act="italic" title="Italic (\\textit)"><i>I</i></button>
-        <button type="button" class="tb-btn tb-fmt" data-act="ul" title="Bullet List (itemize)">•≡</button>
-        <button type="button" class="tb-btn tb-fmt" data-act="ol" title="Numbered List (enumerate)">1.</button>
-        <button type="button" class="tb-btn tb-fmt tb-lr-btn" data-act="lr" title="Wrap selection in \\lr{...}">EN</button>
-        <button type="button" class="tb-btn tb-fmt" data-act="math-inline" title="Inline Math ($...$)">$x$</button>
-        <button type="button" class="tb-btn tb-fmt" data-act="math-display" title="Display Math (\\[...\\])">∑</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="h1" title="Section Heading (سوال / بخش)">${icons.h1}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="h2" title="Subsection Heading">${icons.h2}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="bold" title="Bold (\\textbf)">${icons.bold}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="italic" title="Italic (\\textit)">${icons.italic}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="ul" title="Bullet List (itemize)">${icons.listBullet}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="ol" title="Numbered List (enumerate)">${icons.listOrdered}</button>
+        <button type="button" class="tb-btn tb-fmt tb-lr-btn" data-act="lr" title="Wrap selection in \\lr{...}">${icons.ltrWrap}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="math-inline" title="Inline Math ($...$)">${icons.mathInline}</button>
+        <button type="button" class="tb-btn tb-fmt" data-act="math-display" title="Display Math (\\[...\\])">${icons.mathDisplay}</button>
 
         <div class="tb-dropdown" data-dropdown="table">
           <button type="button" class="tb-btn tb-fmt" data-trigger="table" title="Insert styled template table">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/><line x1="15" y1="10" x2="15" y2="20"/></svg>
+            ${icons.table}
           </button>
           <div class="tb-menu" data-menu="table" hidden>
             <button type="button" data-act="table-fa">Persian Table (RTL, bordered)</button>
@@ -108,7 +109,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
         </div>
 
         <button type="button" class="tb-btn tb-fmt" data-act="image" title="Insert Image / Figure">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><polyline points="21 15 16 10 5 20"/></svg>
+          ${icons.image}
         </button>
       </div>
 
@@ -118,20 +119,20 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
         Auto-EN
       </button>
       <button type="button" class="tb-pill" data-act="toggle-zwnj" title="Show subtle dots on نیم‌فاصله (ZWNJ). Right-click or Shift+Space to insert.">
-        ‌نیم‌فاصله
+        نیم‌فاصله
       </button>
     </div>
 
     <div class="tb-group tb-right">
       <button type="button" class="tb-btn tb-icon-btn" data-act="swap" title="Swap Editor & PDF panes">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
+        ${icons.swapPanes}
       </button>
       <button type="button" class="tb-btn tb-icon-btn" data-act="theme" data-role="theme-btn" title="Toggle Light / Dark theme">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        ${icons.moon}
       </button>
       <button type="button" class="tb-status-pill" data-act="errors" data-role="status-pill" hidden></button>
       <button type="button" class="tb-compile-btn" data-act="compile" title="Save & Compile with XeLaTeX (Ctrl+S)">
-        <span class="compile-dot" data-role="compile-dot"></span>
+        <span class="compile-icon" data-role="compile-icon">${icons.compile}</span>
         <span data-role="compile-text">Compile</span>
       </button>
     </div>
@@ -152,14 +153,21 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
       closeAllMenus();
       if (wasHidden) {
         const rect = btn.getBoundingClientRect();
-        menu.style.top = `${Math.round(rect.bottom + 4)}px`;
-        menu.style.left = `${Math.round(Math.min(rect.left, window.innerWidth - 240))}px`;
         menu.hidden = false;
+        const menuWidth = menu.offsetWidth || 225;
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+        menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+        menu.style.left = `${Math.round(left)}px`;
       }
     });
   });
 
   document.addEventListener("click", closeAllMenus);
+  window.addEventListener("resize", closeAllMenus);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllMenus();
+  });
+  bar.querySelector(".tb-center")?.addEventListener("scroll", closeAllMenus, { passive: true });
 
   // Wire buttons
   const onClick = (act: string, fn: () => void) => {
@@ -216,6 +224,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
   const themeBtn = bar.querySelector<HTMLElement>('[data-role="theme-btn"]')!;
   const statusPill = bar.querySelector<HTMLElement>('[data-role="status-pill"]')!;
   const compileBtn = bar.querySelector<HTMLButtonElement>('[data-act="compile"]')!;
+  const compileIcon = bar.querySelector<HTMLElement>('[data-role="compile-icon"]')!;
   const compileText = bar.querySelector<HTMLElement>('[data-role="compile-text"]')!;
 
   return {
@@ -236,10 +245,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
       zwnjBtn.classList.toggle("active", visible);
     },
     setTheme(theme) {
-      themeBtn.innerHTML =
-        theme === "dark"
-          ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`
-          : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+      themeBtn.innerHTML = theme === "dark" ? icons.sun : icons.moon;
     },
     setDrawerBadge(count) {
       if (count > 1) {
@@ -252,13 +258,16 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
     setCompileStatus(status) {
       compileBtn.classList.remove("is-building", "is-ok", "is-error");
       if (status.kind === "idle") {
+        compileIcon.innerHTML = icons.compile;
         compileText.textContent = "Compile";
         statusPill.hidden = true;
       } else if (status.kind === "building") {
         compileBtn.classList.add("is-building");
+        compileIcon.innerHTML = '<span class="compile-spinner" aria-hidden="true"></span>';
         compileText.textContent = "Building…";
       } else if (status.kind === "ok") {
         compileBtn.classList.add("is-ok");
+        compileIcon.innerHTML = icons.compile;
         const sec = (status.elapsedMs / 1000).toFixed(1);
         compileText.textContent =
           status.passes > 1 ? `Built (${sec}s · 2×)` : `Built (${sec}s)`;
@@ -271,6 +280,7 @@ export function createToolbar(cb: ToolbarCallbacks): ToolbarHandle {
         }
       } else {
         compileBtn.classList.add("is-error");
+        compileIcon.innerHTML = icons.compile;
         compileText.textContent = "Failed";
         statusPill.hidden = false;
         statusPill.className = "tb-status-pill is-err";

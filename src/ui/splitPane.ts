@@ -22,6 +22,14 @@ export function initSplitPane(
 
   let dragging = false;
 
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("is-dragging");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  };
+
   handle.addEventListener("mousedown", (e) => {
     e.preventDefault();
     dragging = true;
@@ -39,13 +47,8 @@ export function initSplitPane(
     applyRatio();
   });
 
-  window.addEventListener("mouseup", () => {
-    if (!dragging) return;
-    dragging = false;
-    handle.classList.remove("is-dragging");
-    document.body.style.cursor = "";
-    document.body.style.userSelect = "";
-  });
+  window.addEventListener("mouseup", endDrag);
+  window.addEventListener("blur", endDrag);
 
   return {
     setSwapped(next) {

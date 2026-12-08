@@ -31,6 +31,7 @@ export interface SinTeXEditorConfig {
   parent: HTMLElement;
   initialDoc: string;
   initialMode: EditorMode;
+  initialDarkTheme: boolean;
   autoLr: boolean;
   showZwnj: boolean;
   getTexFilePath: () => string | null;
@@ -43,6 +44,7 @@ export interface SinTeXEditorConfig {
 export interface SinTeXEditorHandle {
   view: EditorView;
   setMode: (mode: EditorMode) => void;
+  setDarkTheme: (isDark: boolean) => void;
   setAutoLr: (enabled: boolean) => void;
   setShowZwnj: (visible: boolean) => void;
   setDocument: (text: string) => void;
@@ -198,10 +200,22 @@ const codeHighlightExtension: Extension = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations }
 );
 
+const baseEditorTheme = EditorView.theme({
+  ".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--accent)" },
+  ".cm-selectionBackground": { backgroundColor: "var(--selection-bg)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "var(--selection-bg)",
+  },
+  ".cm-selectionMatch": { backgroundColor: "var(--selection-match-bg)" },
+});
+
 export function createSinTeXEditor(cfg: SinTeXEditorConfig): SinTeXEditorHandle {
   const modeCompartment = new Compartment();
+  const darkThemeCompartment = new Compartment();
+  const historyCompartment = new Compartment();
   const autoLrCompartment = new Compartment();
   const zwnjCompartment = new Compartment();
+  let currentMode: EditorMode = cfg.initialMode;
 
   const buildModeExtensions = (mode: EditorMode): Extension => {
     if (mode === "rich") {
@@ -272,10 +286,13 @@ export function createSinTeXEditor(cfg: SinTeXEditorConfig): SinTeXEditorHandle 
     doc: cfg.initialDoc,
     selection: { anchor: findInitialCursorPos(cfg.initialDoc) },
     extensions: [
-      history(),
+      historyCompartment.of(history()),
       drawSelection(),
       highlightSelectionMatches(),
       EditorView.lineWrapping,
+      EditorView.perLineTextDirection.of(true),
+      darkThemeCompartment.of(EditorView.darkTheme.of(cfg.initialDarkTheme)),
+      baseEditorTheme,
       lineBidiStateField,
       flashLineField,
       autoLrCompartment.of(autoLrFacet.of(cfg.autoLr)),
@@ -297,8 +314,14 @@ export function createSinTeXEditor(cfg: SinTeXEditorConfig): SinTeXEditorHandle 
   return {
     view,
     setMode(mode: EditorMode) {
+      currentMode = mode;
       view.dispatch({
         effects: modeCompartment.reconfigure(buildModeExtensions(mode)),
+      });
+    },
+    setDarkTheme(isDark: boolean) {
+      view.dispatch({
+        effects: darkThemeCompartment.reconfigure(EditorView.darkTheme.of(isDark)),
       });
     },
     setAutoLr(enabled: boolean) {
@@ -316,6 +339,10 @@ export function createSinTeXEditor(cfg: SinTeXEditorConfig): SinTeXEditorHandle 
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: text },
         selection: { anchor: findInitialCursorPos(text) },
+        effects: historyCompartment.reconfigure([]),
+      });
+      view.dispatch({
+        effects: historyCompartment.reconfigure(history()),
       });
       suppressOnChange = false;
     },
@@ -324,6 +351,12 @@ export function createSinTeXEditor(cfg: SinTeXEditorConfig): SinTeXEditorHandle 
     },
     jumpToLine(lineNumber: number, flash = true) {
       const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
+      if (currentMode === "rich") {
+        const infos = view.state.field(lineBidiStateField, false);
+        if (infos?.[clamped - 1]?.zone === "preamble") {
+          cfg.onSwitchToCode();
+        }
+      }
       const line = view.state.doc.line(clamped);
       view.dispatch({
         selection: { anchor: line.from },

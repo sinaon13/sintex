@@ -1,10 +1,29 @@
 import { extractDocInfo } from "../editor/docInfo";
+import { icons } from "./icons";
 
 export interface DocInfoCardHandle {
   element: HTMLElement;
   setOpen: (open: boolean) => void;
   isOpen: () => boolean;
   refresh: (docText: string) => void;
+  reset: () => void;
+}
+
+function hasBalancedBraces(value: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "\\" && i + 1 < value.length) {
+      i++;
+      continue;
+    }
+    if (value[i] === "{") {
+      depth++;
+    } else if (value[i] === "}") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
 }
 
 export function createDocInfoCard(
@@ -17,7 +36,7 @@ export function createDocInfoCard(
   card.innerHTML = `
     <div class="docinfo-header">
       <span class="docinfo-title">مشخصات صفحه عنوان (Document Info)</span>
-      <button type="button" class="icon-btn-sm" data-act="close" title="Close">×</button>
+      <button type="button" class="icon-btn-sm" data-act="close" title="Close">${icons.close}</button>
     </div>
     <div class="docinfo-grid" data-role="grid"></div>
   `;
@@ -50,6 +69,8 @@ export function createDocInfoCard(
         const input = grid.querySelector<HTMLInputElement>(`input[data-key="${f.key}"]`);
         if (input && input.value !== f.value) {
           input.value = f.value;
+          input.classList.remove("is-invalid");
+          input.title = "";
         }
       }
       return;
@@ -78,6 +99,13 @@ export function createDocInfoCard(
         if (activeInputKey === f.key) activeInputKey = null;
       });
       input.addEventListener("input", () => {
+        if (!hasBalancedBraces(input.value)) {
+          input.classList.add("is-invalid");
+          input.title = "Unbalanced curly braces { } — fix to apply changes";
+          return;
+        }
+        input.classList.remove("is-invalid");
+        input.title = "";
         onUpdateField(f.key, input.value);
       });
 
@@ -95,5 +123,12 @@ export function createDocInfoCard(
       return !card.hidden;
     },
     refresh,
+    reset() {
+      activeInputKey = null;
+      grid.querySelectorAll<HTMLInputElement>("input.is-invalid").forEach((el) => {
+        el.classList.remove("is-invalid");
+        el.title = "";
+      });
+    },
   };
 }

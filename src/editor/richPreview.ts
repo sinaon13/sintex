@@ -1,7 +1,7 @@
 import { EditorState, Extension, RangeSetBuilder, StateField } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, DecorationSet, Direction, EditorView, WidgetType } from "@codemirror/view";
 import katex from "katex";
-import { findBalancedBrace, lineBidiStateField } from "./bidi";
+import { findBalancedBrace, lineBidiStateField, stripInlineComment } from "./bidi";
 import { extractGraphicsPaths } from "./docInfo";
 import { isTauri, readBinaryBase64, resolveAssetPath } from "../api/tauriBridge";
 
@@ -35,6 +35,10 @@ class PreambleWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
+    const outer = document.createElement("div");
+    outer.className = "cm-preamble-fold-wrap";
+    outer.setAttribute("dir", "ltr");
+
     const el = document.createElement("div");
     el.className = "cm-preamble-fold";
     el.setAttribute("dir", "ltr");
@@ -68,7 +72,8 @@ class PreambleWidget extends WidgetType {
 
     actions.append(infoBtn, codeBtn);
     el.append(label, actions);
-    return el;
+    outer.appendChild(el);
+    return outer;
   }
 
   ignoreEvent(): boolean {
@@ -80,7 +85,7 @@ class KatexWidget extends WidgetType {
   constructor(
     readonly tex: string,
     readonly displayMode: boolean,
-    readonly clickTargetPos: number
+    readonly innerOffset: number
   ) {
     super();
   }
@@ -89,33 +94,46 @@ class KatexWidget extends WidgetType {
     return (
       this.tex === other.tex &&
       this.displayMode === other.displayMode &&
-      this.clickTargetPos === other.clickTargetPos
+      this.innerOffset === other.innerOffset
     );
   }
 
   toDOM(view: EditorView): HTMLElement {
     const el = document.createElement(this.displayMode ? "div" : "span");
-    el.className = this.displayMode ? "cm-math-block-widget" : "cm-math-inline-widget";
-    el.setAttribute("dir", "ltr");
+    let renderTarget: HTMLElement;
+    if (this.displayMode) {
+      el.className = "cm-math-block-wrap";
+      el.setAttribute("dir", "ltr");
+      const inner = document.createElement("div");
+      inner.className = "cm-math-block-widget";
+      inner.setAttribute("dir", "ltr");
+      el.appendChild(inner);
+      renderTarget = inner;
+    } else {
+      el.className = "cm-math-inline-widget";
+      el.setAttribute("dir", "ltr");
+      renderTarget = el;
+    }
 
     try {
-      katex.render(this.tex, el, {
+      katex.render(this.tex, renderTarget, {
         displayMode: this.displayMode,
         throwOnError: false,
         strict: false,
         trust: false,
       });
     } catch {
-      el.textContent = this.tex;
-      el.classList.add("cm-math-fallback");
+      renderTarget.textContent = this.tex;
+      renderTarget.classList.add("cm-math-fallback");
     }
 
     el.addEventListener("mousedown", (e) => {
       // Allow Ctrl+Click to bubble for SyncTeX
       if (e instanceof MouseEvent && (e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
+      const base = view.posAtDOM(el);
       view.dispatch({
-        selection: { anchor: this.clickTargetPos },
+        selection: { anchor: Math.min(view.state.doc.length, base + this.innerOffset) },
       });
       view.focus();
     });
@@ -164,10 +182,13 @@ class ImagePreviewWidget extends WidgetType {
     );
   }
 
-  toDOM(): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "cm-image-preview-card";
-    wrap.setAttribute("dir", "rtl");
+  toDOM(view: EditorView): HTMLElement {
+    const outer = document.createElement("div");
+    outer.className = "cm-image-preview-wrap";
+
+    const card = document.createElement("div");
+    card.className = "cm-image-preview-card";
+    card.setAttribute("dir", "rtl");
 
     const imgWrap = document.createElement("div");
     imgWrap.className = "cm-image-preview-frame";
@@ -178,14 +199,16 @@ class ImagePreviewWidget extends WidgetType {
     status.textContent = this.assetRel;
     imgWrap.appendChild(status);
 
-    wrap.appendChild(imgWrap);
+    card.appendChild(imgWrap);
 
     if (this.caption) {
       const cap = document.createElement("div");
       cap.className = "cm-image-preview-caption";
       cap.textContent = this.caption;
-      wrap.appendChild(cap);
+      card.appendChild(cap);
     }
+
+    outer.appendChild(card);
 
     if (this.texFilePath && isTauri()) {
       const cacheKey = `${this.texFilePath}::${this.assetRel}`;
@@ -193,10 +216,12 @@ class ImagePreviewWidget extends WidgetType {
         if (!dataUrl) return;
         imgWrap.innerHTML = "";
         const img = document.createElement("img");
+        img.onload = () => view.requestMeasure();
         img.src = dataUrl;
         img.alt = this.caption || this.assetRel;
         img.className = "cm-image-preview-img";
         imgWrap.appendChild(img);
+        view.requestMeasure();
       };
 
       if (imageDataUrlCache.has(cacheKey)) {
@@ -219,7 +244,7 @@ class ImagePreviewWidget extends WidgetType {
       }
     }
 
-    return wrap;
+    return outer;
   }
 
   ignoreEvent(): boolean {
@@ -234,6 +259,18 @@ interface PendingDeco {
   isReplace: boolean;
 }
 
+interface PendingRange {
+  from: number;
+  to: number;
+  deco: Decoration;
+}
+
+interface RichDecoState {
+  decorations: DecorationSet;
+  atomic: DecorationSet;
+  isolates: DecorationSet;
+}
+
 function cursorOverlaps(state: EditorState, from: number, to: number): boolean {
   for (const range of state.selection.ranges) {
     if (range.from <= to && range.to >= from) {
@@ -243,10 +280,32 @@ function cursorOverlaps(state: EditorState, from: number, to: number): boolean {
   return false;
 }
 
-function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): DecorationSet {
+function cursorOverlapsStrict(state: EditorState, from: number, to: number): boolean {
+  for (const range of state.selection.ranges) {
+    if (range.empty ? range.head > from && range.head < to : range.from < to && range.to > from) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function maskCommentsPreservingOffsets(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const code = stripInlineComment(line);
+      return code.length === line.length ? line : code + " ".repeat(line.length - code.length);
+    })
+    .join("\n");
+}
+
+function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): RichDecoState {
   const doc = state.doc;
   const fullText = doc.toString();
+  const maskedText = maskCommentsPreservingOffsets(fullText);
   const pending: PendingDeco[] = [];
+  const pendingAtomic: PendingRange[] = [];
+  const pendingIsolates: PendingRange[] = [];
   const infos = state.field(lineBidiStateField, false);
   const extraDirs = extractGraphicsPaths(fullText);
   const texPath = opts.getTexFilePath();
@@ -254,7 +313,7 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
   let bodyStartLine = 1;
 
   // 1. Fold preamble up to \begin{document} (always folded in Rich mode; click "Edit Preamble (Code)" to edit raw preamble)
-  const beginDocIdx = fullText.indexOf("\\begin{document}");
+  const beginDocIdx = maskedText.indexOf("\\begin{document}");
   if (beginDocIdx !== -1) {
     const beginDocLine = doc.lineAt(beginDocIdx);
     bodyStartLine = beginDocLine.number + 1;
@@ -273,6 +332,11 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
         }),
         isReplace: true,
       });
+      pendingAtomic.push({
+        from: 0,
+        to: Math.min(doc.length, preambleEnd + 1),
+        deco: Decoration.replace({}),
+      });
     }
   }
 
@@ -280,31 +344,46 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
   const replacedMathRanges: Array<{ from: number; to: number }> = [];
 
   // 2. Display math blocks: \[...\] and \begin{align*|equation*|gather*}...\end{...}
+  // Match on comment-stripped text (with identical offsets) so commented `% \[` lines are ignored
   const displayMathRe =
     /(?:^|[^\\])\\\[([\s\S]*?)\\\]|\\begin\{(align\*?|equation\*?|gather\*?|multline\*?)\}([\s\S]*?)\\end\{\2\}/gm;
   let dm: RegExpExecArray | null;
-  while ((dm = displayMathRe.exec(fullText)) !== null) {
+  while ((dm = displayMathRe.exec(maskedText)) !== null) {
     const rawStart = dm[0].startsWith("\\") ? dm.index : dm.index + 1;
     const rawEnd = dm.index + dm[0].length;
     if (beginDocIdx !== -1 && rawStart < beginDocIdx) continue;
 
-    if (!cursorOverlaps(state, rawStart, rawEnd)) {
+    const startLine = doc.lineAt(rawStart);
+    const endLine = doc.lineAt(rawEnd);
+    const startInfo = infos?.[startLine.number - 1];
+    if (startInfo?.envName === "lstlisting" || startInfo?.envName === "verbatim") continue;
+
+    const beforeOnStartLine = startLine.text.slice(0, rawStart - startLine.from).trim();
+    const afterOnEndLine = endLine.text.slice(rawEnd - endLine.from).trim();
+    const isBlock = beforeOnStartLine === "" && afterOnEndLine === "";
+
+    const replaceFrom = isBlock ? startLine.from : rawStart;
+    const replaceTo = isBlock ? endLine.to : rawEnd;
+
+    if (!cursorOverlaps(state, replaceFrom, replaceTo)) {
       const texBody =
         dm[1] !== undefined
           ? dm[1].trim()
           : `\\begin{${dm[2]}}${dm[3]}\\end{${dm[2]}}`;
       if (texBody.length > 0) {
-        const isMultiLine = doc.lineAt(rawStart).number !== doc.lineAt(rawEnd).number;
+        const leadingPad = rawStart - replaceFrom;
+        const innerOffset =
+          leadingPad + (dm[1] !== undefined ? 2 : `\\begin{${dm[2]}}`.length + 1);
         pending.push({
-          from: rawStart,
-          to: rawEnd,
+          from: replaceFrom,
+          to: replaceTo,
           deco: Decoration.replace({
-            widget: new KatexWidget(texBody, true, rawStart + 2),
-            block: isMultiLine,
+            widget: new KatexWidget(texBody, isBlock, innerOffset),
+            block: isBlock,
           }),
           isReplace: true,
         });
-        replacedMathRanges.push({ from: rawStart, to: rawEnd });
+        replacedMathRanges.push({ from: replaceFrom, to: replaceTo });
       }
     }
   }
@@ -429,45 +508,59 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
         isReplace: false,
       });
 
-      if (closeBrace !== -1 && !cursorOverlaps(state, line.from, line.to)) {
+      // Keep heading prefix, closing brace, and trailing \label{...} persistently hidden in Rich mode
+      if (closeBrace !== -1) {
         const prefixEnd = line.from + openBrace + 1;
         const suffixStart = line.from + closeBrace;
-        if (cmdType === "Question") {
-          pending.push({
-            from: line.from,
-            to: prefixEnd,
-            deco: Decoration.replace({ widget: new BulletWidget("سوال ") }),
-            isReplace: true,
-          });
-        } else {
-          pending.push({
-            from: line.from,
-            to: prefixEnd,
-            deco: Decoration.replace({}),
-            isReplace: true,
-          });
-        }
+        const prefixDeco =
+          cmdType === "Question"
+            ? Decoration.replace({ widget: new BulletWidget("سوال ") })
+            : Decoration.replace({});
+        pending.push({
+          from: line.from,
+          to: prefixEnd,
+          deco: prefixDeco,
+          isReplace: true,
+        });
+        pendingAtomic.push({
+          from: line.from,
+          to: prefixEnd,
+          deco: Decoration.replace({}),
+        });
+
         pending.push({
           from: suffixStart,
           to: suffixStart + 1,
           deco: Decoration.replace({}),
           isReplace: true,
         });
-        // Also hide trailing \label{...} on heading lines when cursor is elsewhere
+        pendingAtomic.push({
+          from: suffixStart,
+          to: suffixStart + 1,
+          deco: Decoration.replace({}),
+        });
+
+        // Persistently hide trailing \label{...} on heading lines
         const restAfter = text.slice(closeBrace + 1);
         const labelMatch = restAfter.match(/^\\label\{[^{}]*\}/);
         if (labelMatch) {
+          const labelEnd = suffixStart + 1 + labelMatch[0].length;
           pending.push({
             from: suffixStart + 1,
-            to: suffixStart + 1 + labelMatch[0].length,
+            to: labelEnd,
             deco: Decoration.replace({}),
             isReplace: true,
+          });
+          pendingAtomic.push({
+            from: suffixStart + 1,
+            to: labelEnd,
+            deco: Decoration.replace({}),
           });
         }
       }
     }
 
-    // List item prefix `\item `
+    // List item prefix `\item ` (persistently hidden as bullet in Rich mode)
     const itemMatch = text.match(/^(\s*)\\item(?:\[([^\]]*)\])?\s*/);
     if (itemMatch) {
       if (listMode === "enumerate") enumCounter++;
@@ -484,14 +577,17 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
       });
       const itemFrom = line.from + itemMatch[1].length;
       const itemTo = line.from + itemMatch[0].length;
-      if (!cursorOverlaps(state, itemFrom, itemTo)) {
-        pending.push({
-          from: itemFrom,
-          to: itemTo,
-          deco: Decoration.replace({ widget: new BulletWidget(bulletLabel) }),
-          isReplace: true,
-        });
-      }
+      pending.push({
+        from: itemFrom,
+        to: itemTo,
+        deco: Decoration.replace({ widget: new BulletWidget(bulletLabel) }),
+        isReplace: true,
+      });
+      pendingAtomic.push({
+        from: itemFrom,
+        to: itemTo,
+        deco: Decoration.replace({}),
+      });
     }
 
     // Inline formatting on this line: \textbf{}, \textit{}, \emph{}, \Cli{}, \texttt{}, $...$
@@ -500,8 +596,12 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
       const ch = text[pos];
       if (ch === "%" && (pos === 0 || text[pos - 1] !== "\\")) break;
 
-      // Inline math $...$
-      if (ch === "$" && (pos === 0 || text[pos - 1] !== "\\") && text[pos + 1] !== "$") {
+      // Inline math $...$ (skip display math $$ pairs cleanly)
+      if (ch === "$" && (pos === 0 || text[pos - 1] !== "\\")) {
+        if (text[pos + 1] === "$") {
+          pos += 2;
+          continue;
+        }
         let end = pos + 1;
         while (end < text.length) {
           if (text[end] === "$" && text[end - 1] !== "\\") break;
@@ -511,23 +611,30 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
           const absFrom = line.from + pos;
           const absTo = line.from + end + 1;
           const expr = text.slice(pos + 1, end);
-          if (!cursorOverlaps(state, absFrom, absTo)) {
+          if (!cursorOverlapsStrict(state, absFrom, absTo)) {
             pending.push({
               from: absFrom,
               to: absTo,
               deco: Decoration.replace({
-                widget: new KatexWidget(expr, false, absFrom + 1),
+                widget: new KatexWidget(expr, false, 1),
               }),
               isReplace: true,
             });
           } else {
+            const mathEditMark = Decoration.mark({
+              bidiIsolate: Direction.LTR,
+              attributes: { dir: "ltr", class: "cm-math-editing" },
+            });
             pending.push({
               from: absFrom,
               to: absTo,
-              deco: Decoration.mark({
-                attributes: { dir: "ltr", class: "cm-math-editing" },
-              }),
+              deco: mathEditMark,
               isReplace: false,
+            });
+            pendingIsolates.push({
+              from: absFrom,
+              to: absTo,
+              deco: mathEditMark,
             });
           }
           pos = end + 1;
@@ -550,6 +657,7 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
             const absInnerEnd = line.from + closeIdx;
             const absEnd = line.from + closeIdx + 1;
 
+            const isCode = cmd === "Cli" || cmd === "texttt";
             const cls =
               cmd === "textbf"
                 ? "cm-rich-bold"
@@ -558,19 +666,29 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
                   : "cm-rich-inline-code";
 
             if (absInnerEnd > absInnerStart) {
+              const styleMark = isCode
+                ? Decoration.mark({
+                    bidiIsolate: Direction.LTR,
+                    class: cls,
+                    attributes: { dir: "ltr" },
+                  })
+                : Decoration.mark({ class: cls });
               pending.push({
                 from: absInnerStart,
                 to: absInnerEnd,
-                deco: Decoration.mark({
-                  class: cls,
-                  attributes:
-                    cmd === "Cli" || cmd === "texttt" ? { dir: "ltr" } : undefined,
-                }),
+                deco: styleMark,
                 isReplace: false,
               });
+              if (isCode) {
+                pendingIsolates.push({
+                  from: absInnerStart,
+                  to: absInnerEnd,
+                  deco: styleMark,
+                });
+              }
             }
 
-            if (!cursorOverlaps(state, absStart, absEnd)) {
+            if (!cursorOverlapsStrict(state, absStart, absEnd)) {
               pending.push({
                 from: absStart,
                 to: absInnerStart,
@@ -585,7 +703,8 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
               });
             }
 
-            pos = openIdx + 1; // keep scanning inside for nested \lr or $...$
+            // Skip scanning inside \Cli/\texttt so shell variables like $PATH aren't parsed as math
+            pos = isCode ? closeIdx + 1 : openIdx + 1;
             continue;
           }
         }
@@ -639,11 +758,33 @@ function buildRichDecorations(state: EditorState, opts: RichPreviewOptions): Dec
     builder.add(item.from, item.to, item.deco);
   }
 
-  return builder.finish();
+  pendingAtomic.sort((a, b) => a.from - b.from || a.to - b.to);
+  const atomicBuilder = new RangeSetBuilder<Decoration>();
+  let lastAtomicEnd = -1;
+  for (const item of pendingAtomic) {
+    if (item.to <= item.from || item.from < lastAtomicEnd) continue;
+    lastAtomicEnd = item.to;
+    atomicBuilder.add(item.from, item.to, item.deco);
+  }
+
+  pendingIsolates.sort((a, b) => a.from - b.from || a.to - b.to);
+  const isoBuilder = new RangeSetBuilder<Decoration>();
+  let lastIsoEnd = -1;
+  for (const item of pendingIsolates) {
+    if (item.to <= item.from || item.from < lastIsoEnd) continue;
+    lastIsoEnd = item.to;
+    isoBuilder.add(item.from, item.to, item.deco);
+  }
+
+  return {
+    decorations: builder.finish(),
+    atomic: atomicBuilder.finish(),
+    isolates: isoBuilder.finish(),
+  };
 }
 
 export function richPreviewExtension(opts: RichPreviewOptions): Extension {
-  const field = StateField.define<DecorationSet>({
+  const field = StateField.define<RichDecoState>({
     create(state) {
       return buildRichDecorations(state, opts);
     },
@@ -651,7 +792,11 @@ export function richPreviewExtension(opts: RichPreviewOptions): Extension {
       if (!tr.docChanged && !tr.selection) return value;
       return buildRichDecorations(tr.state, opts);
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      EditorView.decorations.from(f, (v) => v.decorations),
+      EditorView.atomicRanges.of((view) => view.state.field(f).atomic),
+      EditorView.bidiIsolatedRanges.from(f, (v) => v.isolates),
+    ],
   });
   return [field];
 }

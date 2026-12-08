@@ -1,4 +1,5 @@
 import type { ProjectFile } from "../api/tauriBridge";
+import { icons } from "./icons";
 
 export interface FileDrawerCallbacks {
   onSelectTex: (path: string) => void;
@@ -14,6 +15,11 @@ export interface FileDrawerHandle {
   update: (files: ProjectFile[], activePath: string | null, rootPath: string | null) => void;
 }
 
+function samePath(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  return a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+}
+
 export function createFileDrawer(cb: FileDrawerCallbacks): FileDrawerHandle {
   const drawer = document.createElement("aside");
   drawer.className = "file-drawer";
@@ -22,7 +28,7 @@ export function createFileDrawer(cb: FileDrawerCallbacks): FileDrawerHandle {
   drawer.innerHTML = `
     <div class="drawer-header">
       <span class="drawer-title">Project Files</span>
-      <button type="button" class="icon-btn-sm" data-act="close" title="Hide drawer">×</button>
+      <button type="button" class="icon-btn-sm" data-act="close" title="Hide drawer">${icons.close}</button>
     </div>
     <div class="drawer-body" data-role="body"></div>
   `;
@@ -60,7 +66,7 @@ export function createFileDrawer(cb: FileDrawerCallbacks): FileDrawerHandle {
         for (const f of texFiles) {
           const row = document.createElement("div");
           row.className = "drawer-item";
-          if (f.path === activePath) row.classList.add("is-active");
+          if (samePath(f.path, activePath)) row.classList.add("is-active");
 
           const nameBtn = document.createElement("button");
           nameBtn.type = "button";
@@ -69,7 +75,7 @@ export function createFileDrawer(cb: FileDrawerCallbacks): FileDrawerHandle {
           nameBtn.title = f.path;
           nameBtn.onclick = () => cb.onSelectTex(f.path);
 
-          const isRoot = f.path === rootPath;
+          const isRoot = samePath(f.path, rootPath);
           const rootBtn = document.createElement("button");
           rootBtn.type = "button";
           rootBtn.className = isRoot ? "drawer-root-tag is-root" : "drawer-root-tag";

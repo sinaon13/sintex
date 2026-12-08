@@ -1,5 +1,5 @@
 import { Extension, RangeSetBuilder, StateField, Text } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView } from "@codemirror/view";
+import { Decoration, DecorationSet, Direction, EditorView } from "@codemirror/view";
 
 export type LineZone = "preamble" | "ltr-env" | "prose" | "comment";
 
@@ -71,16 +71,30 @@ export function findBalancedBrace(text: string, openIdx: number): number {
 }
 
 /**
+ * Strip unescaped inline `%...` comment from a single line, respecting `\%` and `\\%`.
+ */
+export function stripInlineComment(lineText: string): string {
+  for (let i = 0; i < lineText.length; i++) {
+    if (lineText[i] === "%") {
+      let backslashes = 0;
+      for (let k = i - 1; k >= 0 && lineText[k] === "\\"; k--) {
+        backslashes++;
+      }
+      if (backslashes % 2 === 0) {
+        return lineText.slice(0, i);
+      }
+    }
+  }
+  return lineText;
+}
+
+/**
  * Strip LaTeX commands/math/wrappers when determining whether a prose line
  * contains Persian text (so `\item سلام \lr{test}` is recognized as RTL).
  */
 export function hasPersianProse(lineText: string): boolean {
   // Remove inline comment part
-  let cleaned = "";
-  for (let i = 0; i < lineText.length; i++) {
-    if (lineText[i] === "%" && (i === 0 || lineText[i - 1] !== "\\")) break;
-    cleaned += lineText[i];
-  }
+  let cleaned = stripInlineComment(lineText);
   // Remove \lr{...}, \label{...}, \ref{...}, \pageref{...}, \cite{...}, \includegraphics[...]{...}, $...$
   cleaned = cleaned
     .replace(/\\(?:lr|Cli|texttt|label|ref|pageref|cite|hyperlink|hyperref|Needspace|vspace|hspace)\*?(?:\[[^\]]*\])?\{[^{}]*\}/g, " ")
@@ -95,7 +109,7 @@ export function hasPersianProse(lineText: string): boolean {
  */
 export function analyzeDocumentLines(docText: string): LineBidiInfo[] {
   const lines = docText.split("\n");
-  const hasBeginDocument = /\\begin\{document\}/.test(docText);
+  const hasBeginDocument = lines.some((l) => /\\begin\{document\}/.test(stripInlineComment(l)));
   const isPersianDoc =
     /\\usepackage(?:\[[^\]]*\])?\{xepersian\}/.test(docText) ||
     PERSIAN_ARABIC_RE.test(docText);
@@ -115,7 +129,7 @@ export function analyzeDocumentLines(docText: string): LineBidiInfo[] {
 
     if (inPreamble) {
       result.push({ lineNumber, zone: "preamble", dir: "ltr", envName: null });
-      if (/\\begin\{document\}/.test(line)) {
+      if (/\\begin\{document\}/.test(stripInlineComment(line))) {
         inPreamble = false;
       }
       continue;
@@ -129,9 +143,12 @@ export function analyzeDocumentLines(docText: string): LineBidiInfo[] {
       continue;
     }
 
+    // Strip inline `%...` comments (respecting `\%`) before scanning structural delimiters
+    const codeLine = stripInlineComment(line);
+
     // Check entering LTR environment on this line
-    const beginMatches = [...line.matchAll(/\\begin\{([a-zA-Z*]+)\}/g)];
-    const endMatches = [...line.matchAll(/\\end\{([a-zA-Z*]+)\}/g)];
+    const beginMatches = [...codeLine.matchAll(/\\begin\{([a-zA-Z*]+)\}/g)];
+    const endMatches = [...codeLine.matchAll(/\\end\{([a-zA-Z*]+)\}/g)];
 
     let enteredLtrThisLine = false;
     for (const m of beginMatches) {
@@ -142,11 +159,11 @@ export function analyzeDocumentLines(docText: string): LineBidiInfo[] {
     }
 
     // Check \[ ... \] and $$ ... $$
-    const startsBracket = /(?:^|[^\\])\\\[/.test(line);
-    const endsBracket = /(?:^|[^\\])\\\]/.test(line);
+    const startsBracket = /(?:^|[^\\])\\\[/.test(codeLine);
+    const endsBracket = /(?:^|[^\\])\\\]/.test(codeLine);
     if (startsBracket) inBracketMath = true;
 
-    const dollarPairs = (line.match(/(?:^|[^\\])\$\$/g) || []).length;
+    const dollarPairs = (codeLine.match(/(?:^|[^\\])\$\$/g) || []).length;
     const wasInDollar = inDollarMath;
     if (dollarPairs % 2 === 1) {
       inDollarMath = !inDollarMath;
@@ -183,7 +200,7 @@ export function analyzeDocumentLines(docText: string): LineBidiInfo[] {
       result.push({
         lineNumber,
         zone: "ltr-env",
-        dir: inPureLatin ? "ltr" : "ltr",
+        dir: inPureLatin ? "ltr" : hasPersianProse(line) ? "rtl" : "ltr",
         envName,
       });
     } else if (trimmed === "") {
@@ -249,8 +266,12 @@ export function findLtrIslands(lineText: string): LtrIsland[] {
       break;
     }
 
-    // Inline math $...$
-    if (ch === "$" && (i === 0 || lineText[i - 1] !== "\\") && lineText[i + 1] !== "$") {
+    // Inline math $...$ (skip display math $$ pairs cleanly)
+    if (ch === "$" && (i === 0 || lineText[i - 1] !== "\\")) {
+      if (lineText[i + 1] === "$") {
+        i += 2;
+        continue;
+      }
       let j = i + 1;
       while (j < lineText.length) {
         if (lineText[j] === "$" && lineText[j - 1] !== "\\") {
@@ -329,8 +350,14 @@ export const lineBidiStateField = StateField.define<LineBidiInfo[]>({
   },
 });
 
-function buildBidiDecorations(doc: Text, infos: LineBidiInfo[], isRich: boolean): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>();
+interface BidiDecoState {
+  decorations: DecorationSet;
+  isolates: DecorationSet;
+}
+
+function buildBidiDecorations(doc: Text, infos: LineBidiInfo[], isRich: boolean): BidiDecoState {
+  const decoBuilder = new RangeSetBuilder<Decoration>();
+  const isoBuilder = new RangeSetBuilder<Decoration>();
 
   for (let i = 0; i < infos.length && i < doc.lines; i++) {
     const info = infos[i];
@@ -339,7 +366,7 @@ function buildBidiDecorations(doc: Text, infos: LineBidiInfo[], isRich: boolean)
     const classes = [`cm-zone-${info.zone}`, info.dir === "rtl" ? "cm-rtl-line" : "cm-ltr-line"];
     if (info.envName) classes.push(`cm-env-${info.envName.replace("*", "star")}`);
 
-    builder.add(
+    decoBuilder.add(
       line.from,
       line.from,
       Decoration.line({
@@ -353,28 +380,30 @@ function buildBidiDecorations(doc: Text, infos: LineBidiInfo[], isRich: boolean)
     if (info.dir === "rtl" && line.length > 0) {
       const islands = findLtrIslands(line.text);
       for (const isl of islands) {
-        // In Rich mode, seamlessLr handles \lr{} and richPreview handles $...$,
-        // but keeping dir="ltr" isolation on \lr{} and code/cmd marks guarantees clean Bidi everywhere.
-        if (isRich && isl.kind === "math") continue;
-        builder.add(
-          line.from + isl.from,
-          line.from + isl.to,
-          Decoration.mark({
-            attributes: {
-              dir: "ltr",
-              class: `cm-bidi-island cm-bidi-${isl.kind}`,
-            },
-          })
-        );
+        // In Rich mode, seamlessLr handles \lr{} and richPreview handles $...$ and \Cli/\texttt
+        if (isRich && (isl.kind === "math" || isl.kind === "lr" || isl.kind === "code")) continue;
+        if (isl.to <= isl.from) continue;
+        const mark = Decoration.mark({
+          bidiIsolate: Direction.LTR,
+          attributes: {
+            dir: "ltr",
+            class: `cm-bidi-island cm-bidi-${isl.kind}`,
+          },
+        });
+        decoBuilder.add(line.from + isl.from, line.from + isl.to, mark);
+        isoBuilder.add(line.from + isl.from, line.from + isl.to, mark);
       }
     }
   }
 
-  return builder.finish();
+  return {
+    decorations: decoBuilder.finish(),
+    isolates: isoBuilder.finish(),
+  };
 }
 
 export function bidiExtension(isRich: boolean): Extension {
-  const decoField = StateField.define<DecorationSet>({
+  const decoField = StateField.define<BidiDecoState>({
     create(state) {
       const infos = state.field(lineBidiStateField);
       return buildBidiDecorations(state.doc, infos, isRich);
@@ -384,8 +413,11 @@ export function bidiExtension(isRich: boolean): Extension {
       const infos = tr.state.field(lineBidiStateField);
       return buildBidiDecorations(tr.newDoc, infos, isRich);
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      EditorView.decorations.from(f, (v) => v.decorations),
+      EditorView.bidiIsolatedRanges.from(f, (v) => v.isolates),
+    ],
   });
 
-  return [decoField];
+  return [EditorView.perLineTextDirection.of(true), decoField];
 }

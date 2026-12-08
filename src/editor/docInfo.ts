@@ -1,4 +1,4 @@
-import { findBalancedBrace } from "./bidi";
+import { findBalancedBrace, stripInlineComment } from "./bidi";
 
 export interface DocInfoField {
   key: string;
@@ -23,12 +23,24 @@ const KNOWN_FIELDS: Array<{ key: string; label: string; rtl: boolean }> = [
   { key: "ReportDate", label: "تاریخ", rtl: true },
 ];
 
+function maskLatexComments(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const code = stripInlineComment(line);
+      return code.length === line.length ? line : code + " ".repeat(line.length - code.length);
+    })
+    .join("\n");
+}
+
 /**
  * Extract template `\newcommand{\Key}{Value}` fields from the preamble of a LaTeX document.
  */
 export function extractDocInfo(docText: string): DocInfoField[] {
-  const beginDocIdx = docText.indexOf("\\begin{document}");
+  const maskedDoc = maskLatexComments(docText);
+  const beginDocIdx = maskedDoc.indexOf("\\begin{document}");
   const preamble = beginDocIdx === -1 ? docText : docText.slice(0, beginDocIdx);
+  const maskedPreamble = beginDocIdx === -1 ? maskedDoc : maskedDoc.slice(0, beginDocIdx);
   const fields: DocInfoField[] = [];
 
   for (const spec of KNOWN_FIELDS) {
@@ -36,11 +48,11 @@ export function extractDocInfo(docText: string): DocInfoField[] {
       `\\\\(?:new|renew)command\\{\\\\${spec.key}\\}\\{`,
       "m"
     );
-    const match = re.exec(preamble);
+    const match = re.exec(maskedPreamble);
     if (!match) continue;
 
     const openBrace = match.index + match[0].length - 1;
-    const closeBrace = findBalancedBrace(preamble, openBrace);
+    const closeBrace = findBalancedBrace(maskedPreamble, openBrace);
     if (closeBrace === -1) continue;
 
     fields.push({
@@ -61,7 +73,10 @@ export function extractDocInfo(docText: string): DocInfoField[] {
  * inline Rich-mode image previews resolve paths the same way XeLaTeX does.
  */
 export function extractGraphicsPaths(docText: string): string[] {
-  const m = docText.match(/\\graphicspath\{((?:\{[^{}]*\})+)\}/);
+  const masked = maskLatexComments(docText);
+  const m = masked.match(/\\graphicspath\{\s*((?:\{[^{}]*\}\s*)+)\}/);
   if (!m) return [];
-  return [...m[1].matchAll(/\{([^{}]+)\}/g)].map((x) => x[1].trim());
+  return [...m[1].matchAll(/\{([^{}]+)\}/g)]
+    .map((x) => x[1].trim())
+    .filter(Boolean);
 }

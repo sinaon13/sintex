@@ -1,8 +1,8 @@
+use crate::files::normalize_canonical_path;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +13,7 @@ use std::time::Instant;
 use std::os::windows::process::CommandExt;
 
 static BUILD_SEQ: AtomicU64 = AtomicU64::new(0);
+static BUILD_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static ACTIVE_CHILD_PID: Lazy<Mutex<Option<u32>>> = Lazy::new(|| Mutex::new(None));
 
 static RE_FILE_LINE_ERR: Lazy<Regex> = Lazy::new(|| {
@@ -140,8 +141,7 @@ fn create_hidden_command(program: &Path) -> Command {
     cmd
 }
 
-#[tauri::command]
-pub fn check_tex_environment() -> TexEnvironment {
+fn check_tex_environment_sync() -> TexEnvironment {
     let xelatex = find_executable("xelatex");
     let synctex = find_executable("synctex");
 
@@ -193,10 +193,19 @@ pub fn check_tex_environment() -> TexEnvironment {
     }
 }
 
+#[tauri::command]
+pub async fn check_tex_environment() -> Result<TexEnvironment, String> {
+    tauri::async_runtime::spawn_blocking(check_tex_environment_sync)
+        .await
+        .map_err(|e| format!("Environment check task panicked: {}", e))
+}
+
 pub fn needs_rerun(output: &str) -> bool {
     let markers = [
         "Rerun to get cross-references right",
+        "Rerun to get",
         "Label(s) may have changed",
+        "Citation(s) may have changed",
         "Rerun to get outlines right",
         "There were undefined references",
         "Rerun LaTeX",
@@ -204,6 +213,12 @@ pub fn needs_rerun(output: &str) -> bool {
         "Table widths have changed. Rerun LaTeX",
     ];
     markers.iter().any(|m| output.contains(m))
+}
+
+fn append_miktex_sty_hint(msg: &mut String) {
+    if msg.contains(".sty") && msg.contains("not found") {
+        msg.push_str(" — On MiKTeX, enable automatic package installation or install this package via MiKTeX Console.");
+    }
 }
 
 pub fn parse_xelatex_diagnostics(output: &str, base_dir: &Path) -> Vec<Diagnostic> {
@@ -228,6 +243,8 @@ pub fn parse_xelatex_diagnostics(output: &str, base_dir: &Path) -> Vec<Diagnosti
                         msg = format!("{} ({})", msg, next);
                     }
                 }
+
+                append_miktex_sty_hint(&mut msg);
 
                 let resolved_file = normalize_diag_path(raw_file, base_dir);
                 diags.push(Diagnostic {
@@ -263,9 +280,7 @@ pub fn parse_xelatex_diagnostics(output: &str, base_dir: &Path) -> Vec<Diagnosti
                     }
                 }
                 let mut message = rest.to_string();
-                if message.contains("not found") && message.contains(".sty") {
-                    message.push_str(" — On MiKTeX, enable automatic package installation or install this package via MiKTeX Console.");
-                }
+                append_miktex_sty_hint(&mut message);
                 diags.push(Diagnostic {
                     severity: "error".to_string(),
                     file: None,
@@ -310,25 +325,24 @@ fn normalize_diag_path(raw: &str, base_dir: &Path) -> String {
     } else {
         base_dir.join(p)
     };
-    fs::canonicalize(&full)
-        .unwrap_or(full)
-        .to_string_lossy()
-        .to_string()
+    normalize_canonical_path(&full)
 }
 
 fn kill_active_child() {
-    if let Ok(mut guard) = ACTIVE_CHILD_PID.lock() {
-        if let Some(pid) = guard.take() {
-            #[cfg(unix)]
-            {
-                let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
-            }
-            #[cfg(windows)]
-            {
-                let _ = Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/F"])
-                    .output();
-            }
+    let pid = {
+        let mut guard = ACTIVE_CHILD_PID.lock().unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    if let Some(pid) = pid {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+        }
+        #[cfg(windows)]
+        {
+            let _ = create_hidden_command(Path::new("taskkill"))
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .output();
         }
     }
 }
@@ -336,12 +350,14 @@ fn kill_active_child() {
 fn run_xelatex_pass(xelatex: &Path, work_dir: &Path, file_name: &str) -> Result<(bool, String), String> {
     let mut cmd = create_hidden_command(xelatex);
     cmd.current_dir(work_dir)
+        .env("max_print_line", "10000")
         .args([
             "-synctex=1",
             "-interaction=nonstopmode",
             "-file-line-error",
             file_name,
         ])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -349,17 +365,22 @@ fn run_xelatex_pass(xelatex: &Path, work_dir: &Path, file_name: &str) -> Result<
         .spawn()
         .map_err(|e| format!("Failed to start xelatex: {}", e))?;
 
-    if let Ok(mut guard) = ACTIVE_CHILD_PID.lock() {
-        *guard = Some(child.id());
+    let child_pid = child.id();
+    {
+        let mut guard = ACTIVE_CHILD_PID.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(child_pid);
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for xelatex: {}", e))?;
+    let output_res = child.wait_with_output();
 
-    if let Ok(mut guard) = ACTIVE_CHILD_PID.lock() {
-        *guard = None;
+    {
+        let mut guard = ACTIVE_CHILD_PID.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard == Some(child_pid) {
+            *guard = None;
+        }
     }
+
+    let output = output_res.map_err(|e| format!("Failed waiting for xelatex: {}", e))?;
 
     let mut combined = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -381,8 +402,21 @@ pub async fn compile_tex(root_tex_path: String, force_two_pass: bool) -> Result<
 fn compile_tex_sync(root_tex_path: String, force_two_pass: bool) -> Result<CompileResult, String> {
     let my_seq = BUILD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     kill_active_child();
+    let _build_guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let start = Instant::now();
+    if BUILD_SEQ.load(Ordering::SeqCst) != my_seq {
+        return Ok(CompileResult {
+            success: false,
+            cancelled: true,
+            pdf_path: None,
+            passes: 0,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            diagnostics: vec![],
+            raw_log: String::new(),
+        });
+    }
+
     let xelatex = find_executable("xelatex")
         .ok_or_else(|| "xelatex not found on PATH or standard TeX Live / MiKTeX paths".to_string())?;
 
@@ -416,7 +450,7 @@ fn compile_tex_sync(root_tex_path: String, force_two_pass: bool) -> Result<Compi
         .iter()
         .any(|d| d.severity == "error");
 
-    if !has_errors_pass1 && (force_two_pass || needs_rerun(&final_output)) {
+    if ok1 && !has_errors_pass1 && (force_two_pass || needs_rerun(&final_output)) {
         let (ok2, out2) = run_xelatex_pass(&xelatex, work_dir, file_name)?;
         if BUILD_SEQ.load(Ordering::SeqCst) != my_seq {
             return Ok(CompileResult {
@@ -443,7 +477,7 @@ fn compile_tex_sync(root_tex_path: String, force_two_pass: bool) -> Result<Compi
         success: final_ok && pdf_exists && !has_errors,
         cancelled: false,
         pdf_path: if pdf_exists {
-            Some(pdf_candidate.to_string_lossy().to_string())
+            Some(normalize_canonical_path(&pdf_candidate))
         } else {
             None
         },
@@ -462,6 +496,8 @@ mod tests {
     fn detects_rerun_markers() {
         assert!(needs_rerun("LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right."));
         assert!(needs_rerun("LaTeX Warning: There were undefined references."));
+        assert!(needs_rerun("Package natbib Warning: Citation(s) may have changed."));
+        assert!(needs_rerun("Package hyperref Warning: Rerun to get page numbers right."));
         assert!(!needs_rerun("Output written on report.pdf (4 pages)."));
     }
 
@@ -479,5 +515,23 @@ LaTeX Warning: Reference `sec:missing' on page 2 undefined on input line 58.
         assert!(diags.iter().any(|d| d.severity == "error" && d.line == Some(42) && d.message.contains("Undefined control sequence")));
         assert!(diags.iter().any(|d| d.severity == "error" && d.line == Some(12) && d.file.as_deref().unwrap_or("").ends_with("ch1.tex")));
         assert!(diags.iter().any(|d| d.severity == "warning" && d.line == Some(58)));
+    }
+
+    #[test]
+    fn attaches_miktex_hint_for_missing_sty_in_file_line_error_mode() {
+        let sample = "\
+(./report.tex
+./report.tex:7: LaTeX Error: File `xepersian.sty' not found.
+l.7 \\usepackage{xepersian}
+)";
+        let diags = parse_xelatex_diagnostics(sample, Path::new("/tmp"));
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].severity, "error");
+        assert_eq!(diags[0].line, Some(7));
+        assert!(
+            diags[0].message.contains("MiKTeX"),
+            "Expected MiKTeX hint in -file-line-error diagnostic, got: {}",
+            diags[0].message
+        );
     }
 }

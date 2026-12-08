@@ -46,6 +46,10 @@ html[data-theme="light"] {
   --sync-box-bg: rgba(59, 130, 246, 0.24);
   --sync-box-border: rgba(37, 99, 235, 0.85);
 
+  --selection-bg: rgba(37, 99, 235, 0.20);
+  --selection-match-bg: rgba(37, 99, 235, 0.12);
+  --active-line-bg: rgba(15, 23, 42, 0.04);
+
   --shadow-paper: 0 1px 4px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
   --shadow-menu: 0 8px 28px rgba(15, 23, 42, 0.14);
 }
@@ -92,6 +96,10 @@ html[data-theme="dark"] {
   --sync-flash: rgba(250, 204, 21, 0.26);
   --sync-box-bg: rgba(96, 165, 250, 0.28);
   --sync-box-border: rgba(147, 197, 253, 0.9);
+
+  --selection-bg: rgba(96, 165, 250, 0.28);
+  --selection-match-bg: rgba(96, 165, 250, 0.18);
+  --active-line-bg: rgba(255, 255, 255, 0.045);
 
   --shadow-paper: 0 2px 10px rgba(0, 0, 0, 0.35);
   --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.5);

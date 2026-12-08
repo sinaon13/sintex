@@ -4,6 +4,28 @@ import { EditorView } from "@codemirror/view";
 export function applyHeading(view: EditorView, level: 1 | 2 | 3): void {
   const cmd = level === 1 ? "\\section*" : level === 2 ? "\\subsection*" : "\\subsubsection*";
   const { from, to } = view.state.selection.main;
+  const startLine = view.state.doc.lineAt(from);
+  const endLine = view.state.doc.lineAt(to);
+
+  // If cursor/selection is on an existing heading line, swap its prefix instead of nesting
+  if (startLine.number === endLine.number) {
+    const existing = startLine.text.match(/^(\s*)(\\(?:section|subsection|subsubsection)\*?)\{/);
+    if (existing) {
+      const cmdFrom = startLine.from + existing[1].length;
+      const cmdTo = cmdFrom + existing[2].length;
+      const delta = cmd.length - existing[2].length;
+      const mapPos = (p: number) =>
+        p <= cmdFrom ? p : p < cmdTo ? cmdFrom + cmd.length : p + delta;
+      view.dispatch({
+        changes: { from: cmdFrom, to: cmdTo, insert: cmd },
+        selection: EditorSelection.range(mapPos(from), mapPos(to)),
+        userEvent: "input",
+      });
+      view.focus();
+      return;
+    }
+  }
+
   const selected = view.state.doc.sliceString(from, to);
 
   if (selected.length > 0) {
@@ -14,7 +36,7 @@ export function applyHeading(view: EditorView, level: 1 | 2 | 3): void {
       userEvent: "input",
     });
   } else {
-    const line = view.state.doc.lineAt(from);
+    const line = startLine;
     const trimmed = line.text.trim();
     // If line is already empty or plain text, wrap the line text
     if (trimmed.length > 0 && !trimmed.startsWith("\\")) {
@@ -108,12 +130,20 @@ export function insertList(view: EditorView, ordered: boolean): void {
 export function insertInlineMath(view: EditorView): void {
   const { from, to } = view.state.selection.main;
   const selected = view.state.doc.sliceString(from, to);
-  const insert = `$${selected}$`;
-  view.dispatch({
-    changes: { from, to, insert },
-    selection: EditorSelection.cursor(from + 1 + selected.length),
-    userEvent: "input",
-  });
+  if (selected.length === 0) {
+    view.dispatch({
+      changes: { from, to, insert: "$x$" },
+      selection: EditorSelection.range(from + 1, from + 2),
+      userEvent: "input",
+    });
+  } else {
+    const insert = `$${selected}$`;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: EditorSelection.cursor(from + 1 + selected.length),
+      userEvent: "input",
+    });
+  }
   view.focus();
 }
 
